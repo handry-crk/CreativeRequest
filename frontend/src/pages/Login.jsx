@@ -30,6 +30,8 @@ export default function Login() {
   const [f, setF] = useState({ userId: '', pin: '', name: '', division: '', jobTitle: '', email: '', emoji: EMOJIS[0], color: COLORS[0] })
   const set = (k) => (e) => setF((s) => ({ ...s, [k]: e?.target ? e.target.value : e }))
 
+  const domains = settings.emailDomains || []
+  const emailBad = mode === 'daftar' && f.email.includes('@') && domains.length > 0 && !domains.includes(f.email.trim().toLowerCase().split('@').pop())
   const done = (res) => { signIn(res); nav(loc.state?.from || '/', { replace: true }) }
   const submit = async (e) => {
     e.preventDefault()
@@ -82,7 +84,7 @@ export default function Login() {
             <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="card p-5 text-center mb-4 !bg-brand-sun/50">
               <div className="flex justify-center"><Mascot mood="semangat" size={90} /></div>
               <p className="font-display font-extrabold text-xl mt-2">Pendaftaran terkirim!</p>
-              <p className="font-semibold text-sm mt-1">Akun {f.name} aktif setelah disetujui Admin. Setelah itu, masuk dengan nama dan PIN yang tadi dibuat.</p>
+              <p className="font-semibold text-sm mt-1">Akun {f.name} ({f.email.trim().toLowerCase()}) aktif setelah disetujui Admin. Setelah itu, masuk dengan nama dan PIN yang tadi dibuat.</p>
               <Btn className="mt-3" onClick={() => { setPending(false); setMode('masuk'); setF((s) => ({ ...s, pin: '' })) }}>Ke halaman masuk</Btn>
             </motion.div>
           )}
@@ -107,10 +109,11 @@ export default function Login() {
                       {settings.divisions.map((d) => <option key={d.name} value={d.name}>{d.emoji} {d.name}</option>)}
                     </select>
                   </Field>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Field label="Jabatan"><input className="input" value={f.jobTitle} onChange={set('jobTitle')} /></Field>
-                    <Field label="Email"><input className="input" type="email" value={f.email} onChange={set('email')} /></Field>
-                  </div>
+                  <Field label="Email kantor" required hint={domains.length ? `Hanya email @${domains.join(' atau @')}.` : undefined}>
+                    <input className="input" type="email" inputMode="email" autoCapitalize="none" placeholder={domains.length ? `nama@${domains[0]}` : 'nama@perusahaan.com'} value={f.email} onChange={set('email')} required />
+                  </Field>
+                  {emailBad && <p className="text-sm font-bold text-brand -mt-2">Pakai email @{domains.join(' atau @')}.</p>}
+                  <Field label="Jabatan"><input className="input" value={f.jobTitle} onChange={set('jobTitle')} /></Field>
                   <div>
                     <span className="label">Avatar</span>
                     <div className="flex items-center gap-3">
@@ -125,7 +128,7 @@ export default function Login() {
                 </>
               )}
               <ErrorBox error={error} />
-              <Btn kind="primary" className="w-full !min-h-[52px] font-display text-lg" disabled={busy || f.pin.length !== 6}>{busy ? 'Sebentar…' : mode === 'masuk' ? 'Masuk' : 'Daftar & masuk'}</Btn>
+              <Btn kind="primary" className="w-full !min-h-[52px] font-display text-lg" disabled={busy || f.pin.length !== 6 || emailBad}>{busy ? 'Sebentar…' : mode === 'masuk' ? 'Masuk' : 'Daftar & masuk'}</Btn>
             </motion.form>
           </AnimatePresence>}
           <button onClick={() => { enterGuest(); nav('/') }} className="btn-ghost w-full mt-3"><Eye size={18} /> Lihat saja (tanpa masuk)</button>

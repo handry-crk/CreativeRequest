@@ -32,6 +32,8 @@ USE_MOCK_DB = os.environ.get("USE_MOCK_DB", "false").lower() == "true"
 SECRET_KEY = os.environ.get("SECRET_KEY", "ganti-secret-ini")
 DEFAULT_ADMIN_PIN = os.environ.get("DEFAULT_ADMIN_PIN", "123456")
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")
+# Domain email yang boleh daftar mandiri (pisahkan dengan koma). Kosongkan untuk mengizinkan semua.
+ALLOWED_EMAIL_DOMAINS = [d.strip().lower().lstrip("@") for d in os.environ.get("ALLOWED_EMAIL_DOMAINS", "citarasakuliner.com").split(",") if d.strip()]
 CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 WIB = ZoneInfo("Asia/Jakarta")
@@ -526,13 +528,20 @@ async def register(body: Dict[str, Any] = Body(...)):
         err(400, "PIN harus 6 angka.")
     if division not in [d["name"] for d in st["divisions"]]:
         err(400, "Pilih divisi dari daftar.")
+    email = (body.get("email") or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", email):
+        err(400, "Isi email kantor yang valid.")
+    if ALLOWED_EMAIL_DOMAINS and email.rsplit("@", 1)[1] not in ALLOWED_EMAIL_DOMAINS:
+        err(400, "Pendaftaran hanya untuk email @" + " atau @".join(ALLOWED_EMAIL_DOMAINS) + ".")
     async for u in db.users.find({}):
         if u["name"].lower() == name.lower():
             err(400, "Nama ini sudah terdaftar. Masuk dengan PIN, atau pakai nama lain.")
+        if (u.get("email") or "").lower() == email:
+            err(400, "Email ini sudah terdaftar. Bila akun belum aktif, tunggu persetujuan Admin.")
     u = {
         "id": str(uuid.uuid4()), "name": name, "division": division, "jobTitle": (body.get("jobTitle") or "").strip(),
         "role": "Requester", "specialty": "Semua", "capacity": st.get("defaultCapacity", 5),
-        "email": (body.get("email") or "").strip(), "pinHash": hash_pin(pin),
+        "email": email, "pinHash": hash_pin(pin),
         "avatar": body.get("avatar") or {"color": "#D7191F", "emoji": "🙂"},
         "prefs": {"reduceMotion": False, "sound": False, "darkMode": False},
         "active": True, "approved": False, "createdAt": now_iso(), "failed": 0, "lockedUntil": 0,
@@ -661,6 +670,7 @@ async def read_settings():
     st["statuses"] = PIPELINE
     st["publicBaseUrl"] = PUBLIC_BASE_URL
     st["mockDb"] = USE_MOCK_DB or not MONGO_URL
+    st["emailDomains"] = ALLOWED_EMAIL_DOMAINS
     return st
 
 

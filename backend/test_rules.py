@@ -43,7 +43,7 @@ PENDING = {}
 
 def reg(name, division):
     """Daftar -> harus menunggu -> disetujui Admin -> masuk."""
-    s, d = call("POST", "/api/auth/register", {"name": name, "division": division, "pin": "111111"})
+    s, d = call("POST", "/api/auth/register", {"name": name, "division": division, "pin": "111111", "email": name.lower().replace(" ", ".") + "@citarasakuliner.com"})
     assert s == 200 and d.get("pending") and "token" not in d, d
     uid = [x for x in call("GET", "/api/users", None, admin)[1] if x["name"] == name][0]["id"]
     PENDING[name] = call("POST", "/api/auth/login", {"userId": uid, "pin": "111111"})[0]
@@ -89,7 +89,13 @@ CHECKED = call("GET", "/api/settings")[1]["briefCheckItems"]
 
 print("Pendaftaran & hak akses")
 check("Akun baru tidak bisa masuk sebelum disetujui Admin", PENDING["Tari T"] == 403, PENDING)
-s, d = call("POST", "/api/auth/register", {"name": "Belum Disetujui", "division": "Finance", "pin": "111111"})
+R = {"division": "Finance", "pin": "111111"}
+check("Daftar tanpa email ditolak", call("POST", "/api/auth/register", {**R, "name": "Tanpa Email"})[0] == 400)
+check("Daftar dengan email Gmail ditolak", call("POST", "/api/auth/register", {**R, "name": "Orang Luar", "email": "orang@gmail.com"})[0] == 400)
+check("Domain mirip (citarasakuliner.com.evil.id) ditolak", call("POST", "/api/auth/register", {**R, "name": "Mirip", "email": "a@citarasakuliner.com.evil.id"})[0] == 400)
+check("Email yang sudah terdaftar ditolak", call("POST", "/api/auth/register", {**R, "name": "Kembar", "email": "Tari.T@CitarasaKuliner.com"})[0] == 400)
+s, d = call("POST", "/api/auth/register", {**R, "name": "Belum Disetujui", "email": "belum@citarasakuliner.com"})
+check("Email @citarasakuliner.com diterima dan menunggu persetujuan", s == 200 and d.get("pending"), d)
 check("Nama yang belum disetujui tidak muncul di daftar masuk", not any(n["name"] == "Belum Disetujui" for n in call("GET", "/api/auth/names")[1]))
 pend_id = [x for x in call("GET", "/api/users", None, admin)[1] if x["name"] == "Belum Disetujui"][0]["id"]
 check("Creative Lead tidak bisa menyetujui pendaftaran", call("PUT", f"/api/users/{pend_id}", {"approved": True}, agoy)[0] == 403)
