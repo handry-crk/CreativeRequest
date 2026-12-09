@@ -81,7 +81,7 @@ export default function Dashboard() {
         <Tile label="Total request" value={t.total} tone="!bg-brand text-white" />
         <Tile label="Selesai" value={t.selesai} />
         <Tile label="Tepat waktu" value={t.onTimePct} digits={0} suffix="%" hint={t.onTimePct === null ? 'belum ada yang selesai' : 'dari yang selesai'} />
-        <Tile label="Rata-rata hari kerja" value={t.avgDays} digits={1} hint="diterima → selesai" />
+        <Tile label="Rata-rata lama pengerjaan" {...durTile(t.avgHours, pf?.hoursPerDay || 8)} hint="jam kerja, diterima → selesai" />
         <Tile label="Rata-rata ronde revisi" value={t.avgRevisi} digits={1} />
         <Tile label="Request urgent" value={t.urgentPct} suffix="%" tone={t.urgentPct > 20 ? '!bg-brand-tint text-brand-char' : ''} />
         <Tile label="Brief dikembalikan" value={t.returnedPct} suffix="%" tone={t.returnedPct > 20 ? '!bg-brand-tint text-brand-char' : ''} />
@@ -190,7 +190,9 @@ export default function Dashboard() {
   )
 }
 
-const hari = (v) => (v === null || v === undefined ? '-' : `${fmtNum(v, 1)} hari`)
+// Lama pengerjaan: di bawah satu hari kerja tampil sebagai jam, selebihnya sebagai hari kerja.
+const dur = (h, hpd) => (h === null || h === undefined ? '-' : h < 1 ? `${Math.round(h * 60)} menit` : h < hpd ? `${fmtNum(h, 1)} jam` : `${fmtNum(h / hpd, 1)} hari`)
+const durTile = (h, hpd) => (h === null || h === undefined ? { value: null } : h < 1 ? { value: Math.round(h * 60), digits: 0, suffix: ' mnt' } : h < hpd ? { value: h, digits: 1, suffix: ' jam' } : { value: h / hpd, digits: 1, suffix: ' hari' })
 
 function Stat({ label, value, warn }) {
   return (
@@ -204,21 +206,28 @@ function Stat({ label, value, warn }) {
 function Performance({ pf }) {
   const tm = pf.team
   const types = pf.perType
-  const timed = types.filter((x) => x.avgDays !== null)
-  const scale = Math.max(1, ...timed.map((x) => Math.max(x.maxDays ?? x.avgDays, x.minLeadDays || 0)))
-  const slowest = [...timed].sort((a, b) => b.avgDays - a.avgDays)[0]
+  const hpd = pf.hoursPerDay || 8
+  const wh = pf.workHours || {}
+  const DAY = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu']
+  const wd = pf.workDays || [1, 2, 3, 4, 5]
+  const dayText = wd.length > 1 && wd[wd.length - 1] - wd[0] === wd.length - 1 ? `${DAY[wd[0]]}–${DAY[wd[wd.length - 1]]}` : wd.map((d) => DAY[d]).join(', ')
+  const hari = (h) => dur(h, hpd)
+  const timed = types.filter((x) => x.avgHours !== null)
+  const scale = Math.max(1, ...timed.map((x) => Math.max(x.maxHours ?? x.avgHours, (x.minLeadDays || 0) * hpd)))
+  const slowest = [...timed].sort((a, b) => b.avgHours - a.avgHours)[0]
   const over = timed.filter((x) => x.overSla)
   const insight = timed.length === 0
     ? 'Belum ada request selesai di periode ini, jadi lama pengerjaan belum bisa dihitung.'
-    : `Paling lama: ${slowest.type} (${hari(slowest.avgDays)} kerja).` + (over.length ? ` ${over.length} jenis rata-ratanya melewati batas minimal pengajuan: ${over.map((x) => x.type.split(' / ')[0]).join(', ')}.` : ' Semua jenis masih di dalam batas minimal pengajuan.')
+    : `Paling lama: ${slowest.type} (${hari(slowest.avgHours)} kerja).` + (over.length ? ` ${over.length} jenis rata-ratanya melewati batas minimal pengajuan: ${over.map((x) => x.type.split(' / ')[0]).join(', ')}.` : ' Semua jenis masih di dalam batas minimal pengajuan.')
   return (
     <div className="mt-8">
       <h2 className="title-xl text-3xl md:text-4xl mb-1">Performa tim Creative</h2>
-      <p className="text-sm font-semibold text-muted mb-4">Lama pengerjaan dihitung dalam hari kerja, dari brief diterima sampai file final diserahkan. Mengikuti periode di atas, semua divisi.</p>
+      <p className="text-sm font-semibold text-muted mb-4">Lama pengerjaan dihitung dalam jam kerja ({dayText} {wh.start}–{wh.end}{wh.breakStart ? `, istirahat ${wh.breakStart}–${wh.breakEnd}` : ''}; 1 hari kerja = {fmtNum(hpd, 1)} jam), dari brief diterima sampai file final diserahkan. Pekerjaan di luar jam itu dicatat sebagai lembur. Mengikuti periode di atas, semua divisi.</p>
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5">
-        <Tile label="Rata-rata lama pengerjaan" value={tm.avgDays} digits={1} hint="hari kerja" tone="!bg-brand-sun text-brand-char" />
-        <Tile label="Rata-rata ke draft pertama" value={tm.avgDraftDays} digits={1} hint="hari kerja" />
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-5">
+        <Tile label="Rata-rata lama pengerjaan" {...durTile(tm.avgHours, hpd)} hint="jam kerja" tone="!bg-brand-sun text-brand-char" />
+        <Tile label="Rata-rata ke draft pertama" {...durTile(tm.avgDraftHours, hpd)} hint="jam kerja" />
+        <Tile label="Request dengan lembur" value={tm.overtimeRequests} hint={`${tm.overtimeActions} kali kirim di luar jam kerja`} tone={tm.overtimeRequests ? '!bg-brand-tint text-brand-char' : ''} />
         <Tile label="Selesai tepat waktu" value={tm.onTimePct} suffix="%" />
         <Tile label="Sekali jadi (tanpa revisi)" value={tm.sekaliJadiPct} suffix="%" />
         <Tile label="Rata-rata ronde revisi" value={tm.avgRevisi} digits={1} />
@@ -229,10 +238,10 @@ function Performance({ pf }) {
           <div className="space-y-3 mb-4">
             {timed.map((x, i) => (
               <div key={x.type}>
-                <div className="flex justify-between gap-2 text-sm font-bold"><span className="truncate">{x.type}</span><span className={`whitespace-nowrap ${x.overSla ? 'text-brand' : ''}`}>{hari(x.avgDays)}</span></div>
+                <div className="flex justify-between gap-2 text-sm font-bold"><span className="truncate">{x.type}</span><span className={`whitespace-nowrap ${x.overSla ? 'text-brand' : ''}`}>{hari(x.avgHours)}</span></div>
                 <div className="relative h-5 rounded-full border-2 border-ink bg-card overflow-visible mt-0.5">
-                  <motion.div className={`h-full rounded-full ${x.overSla ? 'bg-brand' : 'bg-brand-orange'}`} initial={{ width: 0 }} whileInView={{ width: `${Math.max(3, (x.avgDays / scale) * 100)}%` }} viewport={{ once: true }} transition={{ duration: 0.5, delay: i * 0.05 }} />
-                  {x.minLeadDays != null && <span className="absolute -top-1.5 -bottom-1.5 w-1 bg-ink rounded" style={{ left: `calc(${(x.minLeadDays / scale) * 100}% - 2px)` }} title={`Batas minimal pengajuan ${x.minLeadDays} hari kerja`} />}
+                  <motion.div className={`h-full rounded-full ${x.overSla ? 'bg-brand' : 'bg-brand-orange'}`} initial={{ width: 0 }} whileInView={{ width: `${Math.max(3, (x.avgHours / scale) * 100)}%` }} viewport={{ once: true }} transition={{ duration: 0.5, delay: i * 0.05 }} />
+                  {x.minLeadDays != null && <span className="absolute -top-1.5 -bottom-1.5 w-1 bg-ink rounded" style={{ left: `calc(${((x.minLeadDays * hpd) / scale) * 100}% - 2px)` }} title={`Batas minimal pengajuan ${x.minLeadDays} hari kerja`} />}
                 </div>
               </div>
             ))}
@@ -240,18 +249,19 @@ function Performance({ pf }) {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[640px]">
-              <thead><tr className="text-left text-xs text-muted">{['Jenis request', 'Selesai / total', 'Rata-rata', 'Tercepat – terlama', 'Draft pertama', 'Batas SLA', 'Tepat waktu', 'Revisi'].map((h) => <th key={h} className="py-2 pr-3 font-bold">{h}</th>)}</tr></thead>
+              <thead><tr className="text-left text-xs text-muted">{['Jenis request', 'Selesai / total', 'Rata-rata', 'Tercepat – terlama', 'Draft pertama', 'Batas SLA', 'Tepat waktu', 'Revisi', 'Lembur'].map((h) => <th key={h} className="py-2 pr-3 font-bold">{h}</th>)}</tr></thead>
               <tbody>
                 {types.map((x) => (
                   <tr key={x.type} className="border-t border-ink/10 font-semibold">
                     <td className="py-2 pr-3">{x.type}</td>
                     <td className="tabular-nums">{x.selesai} / {x.total}</td>
-                    <td className={`tabular-nums ${x.overSla ? 'text-brand font-extrabold' : ''}`}>{hari(x.avgDays)}</td>
-                    <td className="tabular-nums">{x.minDays === null ? '-' : `${x.minDays} – ${x.maxDays} hari`}</td>
-                    <td className="tabular-nums">{hari(x.avgDraftDays)}</td>
+                    <td className={`tabular-nums ${x.overSla ? 'text-brand font-extrabold' : ''}`}>{hari(x.avgHours)}</td>
+                    <td className="tabular-nums">{x.minHours === null ? '-' : `${hari(x.minHours)} – ${hari(x.maxHours)}`}</td>
+                    <td className="tabular-nums">{hari(x.avgDraftHours)}</td>
                     <td className="tabular-nums">{x.minLeadDays == null ? '-' : `${x.minLeadDays} hari`}</td>
                     <td className="tabular-nums">{pctTxt(x.onTimePct)}</td>
                     <td className="tabular-nums">{fmtNum(x.avgRevisi, 1)}</td>
+                    <td className="tabular-nums">{x.overtimeRequests || '-'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -271,20 +281,20 @@ function Performance({ pf }) {
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     <Stat label="Selesai / ditangani" value={`${x.selesai}/${x.total}`} />
-                    <Stat label="Rata-rata hari kerja" value={x.avgDays === null ? '-' : fmtNum(x.avgDays, 1)} />
-                    <Stat label="Hari ke draft pertama" value={x.avgDraftDays === null ? '-' : fmtNum(x.avgDraftDays, 1)} />
+                    <Stat label="Rata-rata lama pengerjaan" value={hari(x.avgHours)} />
+                    <Stat label="Sampai draft pertama" value={hari(x.avgDraftHours)} />
                     <Stat label="Draft tepat waktu" value={pctTxt(x.draftOnTimePct)} warn={x.draftOnTimePct !== null && x.draftOnTimePct < 80} />
                     <Stat label="Final tepat waktu" value={pctTxt(x.onTimePct)} warn={x.onTimePct !== null && x.onTimePct < 80} />
                     <Stat label="Sekali jadi" value={pctTxt(x.sekaliJadiPct)} />
                     <Stat label="Rata-rata revisi" value={fmtNum(x.avgRevisi, 1)} />
                     <Stat label="Dikembalikan review internal" value={x.internalBounce} />
-                    <Stat label="Jam menunggu pengaju" value={x.avgWaitHours === null ? '-' : fmtNum(x.avgWaitHours, 1)} />
+                    <Stat label="Request dengan lembur" value={x.overtimeRequests} warn={x.overtimeRequests > 0} />
                   </div>
                 </div>
               ))}
             </div>
             {pf.perDesigner.length === 0 && <p className="font-semibold text-muted">Belum ada desainer terdaftar.</p>}
-            <p className="text-xs font-semibold text-muted mt-3">Jumlah revisi dan lama pengerjaan juga dipengaruhi kelengkapan brief dan kecepatan pengaju merespons, jadi baca bersama kolom "Jam menunggu pengaju".</p>
+            <p className="text-xs font-semibold text-muted mt-3">Jumlah revisi dan lama pengerjaan juga dipengaruhi kelengkapan brief dan kecepatan pengaju merespons, jadi jangan dibaca sebagai nilai orangnya saja. Lembur = mulai, kirim hasil, atau serah terima di luar jam kerja.</p>
           </Panel>
         )}
       </div>

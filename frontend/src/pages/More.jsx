@@ -319,6 +319,7 @@ export function SettingsPage() {
   const { data: users, reload } = useLoad(() => api('/users'))
   const [types, setTypes] = useState(settings.types)
   const [holiday, setHoliday] = useState('')
+  const [wh, setWh] = useState(settings.workHours || { start: '08:00', end: '17:00', breakStart: '12:00', breakEnd: '13:00' })
   const [pinFor, setPinFor] = useState(null)
   const [newPin, setNewPin] = useState('')
 
@@ -339,7 +340,7 @@ export function SettingsPage() {
     <div>
       <PageTitle tone="bg-brand-cream">Pengaturan</PageTitle>
       <div className="flex gap-2 flex-wrap mb-4">
-        {['Pengguna', 'Jenis & SLA', 'Hari libur', 'Info pembaruan', 'Data'].map((k) => (
+        {['Pengguna', 'Jenis & SLA', 'Hari & jam kerja', 'Info pembaruan', 'Data'].map((k) => (
           <button key={k} onClick={() => setTab(k)} className={`relative min-h-[44px] px-4 rounded-xl border-2 border-ink font-bold ${tab === k ? 'text-white' : 'bg-card'}`}>
             {tab === k && <motion.span layoutId="stab" className="absolute inset-0 bg-brand rounded-[10px]" />}<span className="relative">{k}</span>
           </button>
@@ -397,9 +398,25 @@ export function SettingsPage() {
         </div>
       )}
 
-      {tab === 'Hari libur' && (
+      {tab === 'Hari & jam kerja' && (
         <div className="card p-4">
-          <p className="text-sm font-semibold text-muted mb-3">Hari kerja: Senin–Sabtu. Tanggal di bawah tidak dihitung sebagai hari kerja.</p>
+          <h2 className="font-display font-extrabold text-lg mb-2">Hari kerja</h2>
+          <div className="flex gap-1.5 flex-wrap mb-4">
+            {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((d, i) => {
+              const on = settings.workDays.includes(i + 1)
+              return <button key={d} onClick={() => saveSettings({ workDays: on ? settings.workDays.filter((x) => x !== i + 1) : [...settings.workDays, i + 1] }, 'Hari kerja tersimpan.')} className={`min-w-[52px] min-h-[44px] rounded-xl border-2 border-ink font-bold ${on ? 'bg-brand text-white' : 'bg-card'}`} aria-pressed={on}>{d}</button>
+            })}
+          </div>
+          <h2 className="font-display font-extrabold text-lg mb-2">Jam kerja</h2>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
+            {[['start', 'Mulai'], ['end', 'Selesai'], ['breakStart', 'Istirahat mulai'], ['breakEnd', 'Istirahat selesai']].map(([k, label]) => (
+              <Field key={k} label={label}><input type="time" className="input" value={wh[k] || ''} onChange={(e) => setWh((x) => ({ ...x, [k]: e.target.value }))} /></Field>
+            ))}
+          </div>
+          <Btn kind="primary" onClick={() => saveSettings({ workHours: wh }, 'Jam kerja tersimpan.')}>Simpan jam kerja</Btn>
+          <p className="text-sm font-semibold text-muted mt-2 mb-5">Batas pengajuan (SLA), deadline, pengingat, dan lama pengerjaan mengikuti hari dan jam ini. Aktivitas tim Creative di luar jam ini dicatat sebagai lembur. Kosongkan istirahat bila tidak dipakai.</p>
+          <h2 className="font-display font-extrabold text-lg mb-2">Hari libur</h2>
+          <p className="text-sm font-semibold text-muted mb-3">Tanggal di bawah tidak dihitung sebagai hari kerja.</p>
           <div className="flex gap-2"><input type="date" className="input !w-auto" value={holiday} onChange={(e) => setHoliday(e.target.value)} aria-label="Tanggal libur" />
             <Btn kind="primary" disabled={!holiday} onClick={() => { saveSettings({ holidays: [...new Set([...settings.holidays, holiday])].sort() }, 'Hari libur ditambahkan.'); setHoliday('') }}><Plus size={18} /> Tambah</Btn></div>
           <div className="flex gap-2 flex-wrap mt-3">

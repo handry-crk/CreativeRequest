@@ -57,7 +57,7 @@ def workday_plus(n):
     d = date.today()
     while n > 0:
         d += timedelta(days=1)
-        if d.isoweekday() != 7:
+        if d.isoweekday() < 6:
             n -= 1
     return d.isoformat()
 
@@ -116,8 +116,8 @@ s, x = call("POST", "/api/requests", {**BRIEF, "title": "Minggu", "neededDate": 
 res = call("POST", f"/api/requests/{x['id']}/submit", None, tari)
 check("Tanggal dibutuhkan hari Minggu ditolak", res[0] == 400, res)
 call("DELETE", f"/api/requests/{x['id']}", None, tari)
-s, x = call("POST", "/api/requests", {**BRIEF, "title": "Hari ini", "type": "Lainnya", "neededDate": (date.today() if date.today().isoweekday() != 7 else date.today() + timedelta(days=1)).isoformat()}, tari)
-if date.today().isoweekday() != 7:
+s, x = call("POST", "/api/requests", {**BRIEF, "title": "Hari ini", "type": "Lainnya", "neededDate": (date.today() if date.today().isoweekday() < 6 else date.today() + timedelta(days=3)).isoformat()}, tari)
+if date.today().isoweekday() < 6:
     s, x = call("POST", f"/api/requests/{x['id']}/submit", None, tari)
     check("Brief belum diterima yang butuh hari ini ditandai mendekati deadline", x.get("atRisk") is True and x.get("daysLeft") == 0, x)
     call("POST", f"/api/requests/{x['id']}/cancel", {}, tari)
@@ -241,7 +241,7 @@ print("Pengingat otomatis")
 future = date.today()
 for _ in range(3):
     future += timedelta(days=1)
-    while future.isoweekday() == 7:
+    while future.isoweekday() >= 6:
         future += timedelta(days=1)
 check("Pengingat hanya bisa dijalankan Admin", call("POST", "/api/jobs/reminders/run", {}, agoy)[0] == 403)
 s, x = call("POST", "/api/jobs/reminders/run", {}, admin)
@@ -302,18 +302,33 @@ res = call("POST", f"/api/gallery/{rid}/pick", None, tari)
 check("Karya Pilihan hanya oleh Lead", res[0] == 403, res)
 s, d = call("GET", "/api/dashboard", None, agoy)
 ops = [p for p in d["perDivision"] if p["division"] == "Operasional"][0]
-extra = 1 if date.today().isoweekday() != 7 else 0  # request "Hari ini" yang dibatalkan ikut terhitung
+extra = 1 if date.today().isoweekday() < 6 else 0  # request "Hari ini" yang dibatalkan ikut terhitung
 check("Dashboard: hitungan Operasional (total, urgent, brief dikembalikan, tepat waktu)",
       ops["total"] == 2 + extra and round(ops["urgentPct"] * ops["total"] / 100) == 1 and round(ops["returnedPct"] * ops["total"] / 100) == 1 and d["totals"]["onTimePct"] == 100.0, ops)
+
+print("Jam kerja")
+wm = lambda a, b: call("GET", f"/api/workhours?frm={a}&to={b}", None, agoy)[1]
+check("Jumat 16.00 -> Senin 09.00 = 2 jam kerja", wm("2026-12-11T16:00", "2026-12-14T09:00")["minutes"] == 120)
+check("Senin 07.00 -> 18.00 = 8 jam (istirahat 12-13 tidak dihitung)", wm("2026-12-14T07:00", "2026-12-14T18:00")["minutes"] == 480)
+check("Sabtu -> Minggu = 0", wm("2026-12-12T08:00", "2026-12-13T17:00")["minutes"] == 0)
+check("11.30 -> 13.30 = 1 jam", wm("2026-12-14T11:30", "2026-12-14T13:30")["minutes"] == 60)
+check("Senin 08.00 -> Rabu 17.00 = 24 jam = 3 hari kerja", wm("2026-12-14T08:00", "2026-12-16T17:00")["minutes"] == 1440 and wm("2026-12-14T08:00", "2026-12-16T17:00")["hoursPerDay"] == 8)
+check("Pukul 17.30 dan hari Sabtu dihitung lembur; 16.59 tidak", wm("2026-12-14T08:00", "2026-12-14T17:30")["overtimeAtEnd"] and wm("2026-12-11T08:00", "2026-12-12T10:00")["overtimeAtEnd"] and not wm("2026-12-14T08:00", "2026-12-14T16:59")["overtimeAtEnd"])
+sat = date.today() + timedelta(days=(6 - date.today().isoweekday()) % 7 + 14)
+s, x = call("POST", "/api/requests", {**BRIEF, "title": "Sabtu", "neededDate": sat.isoformat()}, tari)
+check("Tanggal dibutuhkan hari Sabtu ditolak", call("POST", f"/api/requests/{x['id']}/submit", None, tari)[0] == 400)
+call("DELETE", f"/api/requests/{x['id']}", None, tari)
+check("Jam kerja tidak valid ditolak", call("PUT", "/api/settings", {"workHours": {"start": "17:00", "end": "08:00"}}, agoy)[0] == 400)
+check("Requester tidak bisa mengubah jam kerja", call("PUT", "/api/settings", {"workHours": {"start": "09:00", "end": "18:00"}}, tari)[0] == 403)
 
 print("Performa")
 s, pf = call("GET", "/api/performance", None, agoy)
 fl = [x for x in pf["perType"] if x["type"] == "Flyer / Poster / Voucher"][0]
-check("Per jenis: Flyer 1 selesai, rata-rata 0 hari kerja, draft 0 hari, 2 ronde revisi, 0% sekali jadi",
-      fl["selesai"] == 1 and fl["avgDays"] == 0 and fl["avgDraftDays"] == 0 and fl["avgRevisi"] == 2 and fl["sekaliJadiPct"] == 0 and fl["onTimePct"] == 100.0 and fl["minLeadDays"] == 3 and fl["overSla"] is False, fl)
+check("Per jenis: Flyer 1 selesai, lama dalam jam kerja (< 1 jam), 2 ronde revisi, 0% sekali jadi",
+      fl["selesai"] == 1 and 0 <= fl["avgHours"] < 1 and 0 <= fl["avgDraftHours"] < 1 and fl["avgRevisi"] == 2 and fl["sekaliJadiPct"] == 0 and fl["onTimePct"] == 100.0 and fl["minLeadDays"] == 3 and fl["overSla"] is False, fl)
 dn = [x for x in pf["perDesigner"] if x["name"] == "Dina T"][0]
 check("Lead melihat semua desainer; Dina: 2 ditangani, 1 selesai, draft tepat waktu 100%",
-      pf["scope"] == "all" and len(pf["perDesigner"]) >= 2 and dn["total"] == 2 and dn["selesai"] == 1 and dn["draftOnTimePct"] == 100.0, dn)
+      pf["scope"] == "all" and len(pf["perDesigner"]) >= 2 and dn["total"] == 2 and dn["selesai"] == 1 and dn["draftOnTimePct"] == 100.0 and "overtimeActions" in dn and pf["hoursPerDay"] == 8, dn)
 s, pd = call("GET", "/api/performance", None, dina)
 check("Desainer hanya melihat performanya sendiri", pd["scope"] == "self" and [x["name"] for x in pd["perDesigner"]] == ["Dina T"])
 s, pr = call("GET", "/api/performance", None, tari)

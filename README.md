@@ -39,6 +39,11 @@ hPanel -> Domains -> DNS Zone -> tambah CNAME `request` ke alamat yang diberi Ra
 - Pengingat otomatis sekali per hari kerja mulai 09.00 WIB: hasil belum direview 2 hari kerja, brief dikembalikan belum dilengkapi 1 hari kerja, brief belum dicek 1 hari kerja. Matikan dengan `DISABLE_REMINDERS=true`.
 - Info pembaruan fitur tampil sekali saat pengguna masuk; Admin/Creative Lead menulisnya di Pengaturan -> Info pembaruan.
 
+## Jam kerja & performa
+- Jam kerja tim Creative bawaan: Senin-Jumat 08.00-17.00, istirahat 12.00-13.00 (ubah di Pengaturan -> Hari & jam kerja).
+- SLA, deadline, dan pengingat mengikuti hari kerja itu. Lama pengerjaan di Dashboard dihitung dalam jam kerja.
+- Mulai, kirim hasil, atau serah terima di luar jam kerja dicatat sebagai lembur.
+
 ## Belum termasuk di putaran ini
 Lencana & Papan Apresiasi, Timeline Divisi, Mode TV, WhatsApp, job terjadwal (auto-approve, backup),
 WebSocket (papan memakai polling 8 detik), unggah maskot.

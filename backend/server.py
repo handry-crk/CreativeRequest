@@ -164,7 +164,8 @@ DEFAULT_SETTINGS = {
         {"name": "Spanduk", "size": "3×1", "unit": "m", "w": 3, "h": 1},
     ],
     "brands": ["Cimol Bojot AA", "CRK Group", "Lainnya"],
-    "workDays": [1, 2, 3, 4, 5, 6],
+    "workDays": [1, 2, 3, 4, 5],
+    "workHours": {"start": "08:00", "end": "17:00", "breakStart": "12:00", "breakEnd": "13:00"},
     "holidays": [],
     "namingPattern": "DDMMYY_Dept_NamaProject_Final",
     "defaultCapacity": 5,
@@ -218,7 +219,51 @@ def clean(doc: Optional[dict]) -> Optional[dict]:
 
 
 def is_workday(d: date, st: dict) -> bool:
-    return d.isoweekday() in st.get("workDays", [1, 2, 3, 4, 5, 6]) and d.isoformat() not in st.get("holidays", [])
+    return d.isoweekday() in st.get("workDays", [1, 2, 3, 4, 5]) and d.isoformat() not in st.get("holidays", [])
+
+
+def _hm(s: str) -> int:
+    h, m = s.split(":")
+    return int(h) * 60 + int(m)
+
+
+def work_segments(st: dict) -> List[tuple]:
+    """Potongan jam kerja dalam menit sejak 00.00, mis. [(480, 720), (780, 1020)]."""
+    wh = st.get("workHours") or DEFAULT_SETTINGS["workHours"]
+    start, end = _hm(wh["start"]), _hm(wh["end"])
+    bs, be = wh.get("breakStart"), wh.get("breakEnd")
+    if bs and be and start < _hm(bs) < _hm(be) < end:
+        return [(start, _hm(bs)), (_hm(be), end)]
+    return [(start, end)]
+
+
+def hours_per_day(st: dict) -> float:
+    return sum(b - a for a, b in work_segments(st)) / 60
+
+
+def work_minutes(a: datetime, b: datetime, st: dict) -> int:
+    """Menit di dalam jam kerja antara dua waktu (WIB). Malam, akhir pekan, dan hari libur tidak dihitung."""
+    a, b = a.astimezone(WIB), b.astimezone(WIB)
+    if b <= a:
+        return 0
+    segs = work_segments(st)
+    total, d = 0.0, a.date()
+    while d <= b.date():
+        if is_workday(d, st):
+            lo = (a.hour * 60 + a.minute + a.second / 60) if d == a.date() else 0
+            hi = (b.hour * 60 + b.minute + b.second / 60) if d == b.date() else 1440
+            for s0, s1 in segs:
+                total += max(0, min(hi, s1) - max(lo, s0))
+        d += timedelta(days=1)
+    return int(round(total))
+
+
+def is_overtime(at: datetime, st: dict) -> bool:
+    at = at.astimezone(WIB)
+    if not is_workday(at.date(), st):
+        return True
+    m = at.hour * 60 + at.minute
+    return not any(s0 <= m < s1 for s0, s1 in [(work_segments(st)[0][0], work_segments(st)[-1][1])])
 
 
 def add_workdays(start: date, n: int, st: dict) -> date:
@@ -603,7 +648,11 @@ CHANGELOG_SEED = [
      "items": ["Creative Lead dapat kabar saat ada brief baru dan saat hasil menunggu review internal.",
                "Desainer dapat kabar saat ditugaskan, saat pengaju minta revisi, dan saat hasil disetujui.",
                "Pengaju dapat kabar saat brief diterima atau dikembalikan.",
-               "Pengingat otomatis untuk hasil yang belum direview 2 hari kerja dan brief yang belum dilengkapi."]},    {"id": "2026-12-09-performa", "date": "2026-12-09", "title": "Performa tim Creative di Dashboard",
+               "Pengingat otomatis untuk hasil yang belum direview 2 hari kerja dan brief yang belum dilengkapi."]},    {"id": "2026-12-09-zjamkerja", "date": "2026-12-09", "title": "Jam kerja tim Creative: Senin–Jumat 08.00–17.00",
+     "items": ["Batas minimal pengajuan sekarang dihitung Senin–Jumat. Sabtu tidak lagi dihitung hari kerja.",
+               "Lama pengerjaan di Dashboard dihitung dalam jam kerja.",
+               "Pekerjaan yang dikirim di luar jam kerja dicatat sebagai lembur."]},
+    {"id": "2026-12-09-performa", "date": "2026-12-09", "title": "Performa tim Creative di Dashboard",
      "items": ["Rata-rata lama pengerjaan per jenis request, dibandingkan dengan batas minimal pengajuan.",
                "Creative Lead melihat performa tiap desainer; desainer melihat performanya sendiri."]},
 ]
@@ -625,6 +674,9 @@ async def startup():
         await db.requests.create_index("code", unique=True, partialFilterExpression={"code": {"$type": "string"}})
     except Exception as e:  # pragma: no cover
         log.warning("Indeks unik kode tidak dibuat: %s", e)
+    cur = await db.settings.find_one({"id": "main"})
+    if cur and "workHours" not in cur:  # jam kerja tim Creative: Senin-Jumat 08.00-17.00
+        await db.settings.update_one({"id": "main"}, {"$set": {"workHours": DEFAULT_SETTINGS["workHours"], "workDays": [1, 2, 3, 4, 5]}})
     for e in CHANGELOG_SEED:
         if not await db.changelog.find_one({"id": e["id"]}):
             await db.changelog.insert_one({**e, "createdAt": e["date"] + "T00:00:00+00:00", "seed": True})
@@ -812,8 +864,24 @@ async def read_settings():
 @app.put("/api/settings")
 async def write_settings(body: Dict[str, Any] = Body(...), u: dict = Depends(current_user)):
     require_roles(u, LEAD_ROLES)
-    allowed = ["types", "divisions", "sizePresets", "brands", "workDays", "holidays", "namingPattern", "defaultCapacity"]
+    allowed = ["types", "divisions", "sizePresets", "brands", "workDays", "workHours", "holidays", "namingPattern", "defaultCapacity"]
     upd = {k: body[k] for k in allowed if k in body}
+    if "workDays" in upd:
+        upd["workDays"] = sorted({int(d) for d in upd["workDays"] if 1 <= int(d) <= 7})
+        if not upd["workDays"]:
+            err(400, "Pilih minimal satu hari kerja.")
+    if "workHours" in upd:
+        wh = upd["workHours"] or {}
+        try:
+            s0, s1 = _hm(wh["start"]), _hm(wh["end"])
+            b0, b1 = (_hm(wh["breakStart"]), _hm(wh["breakEnd"])) if wh.get("breakStart") and wh.get("breakEnd") else (None, None)
+        except Exception:
+            err(400, "Format jam kerja tidak valid (JJ:MM).")
+        if s1 <= s0:
+            err(400, "Jam selesai harus setelah jam mulai.")
+        if b0 is not None and not (s0 < b0 < b1 < s1):
+            err(400, "Jam istirahat harus di dalam jam kerja.")
+        upd["workHours"] = {"start": wh["start"], "end": wh["end"], "breakStart": wh.get("breakStart") or "", "breakEnd": wh.get("breakEnd") or ""}
     if "types" in upd:
         for t in upd["types"]:
             if not (t.get("name") or "").strip():
@@ -1350,16 +1418,18 @@ async def dashboard(frm: Optional[str] = None, to: Optional[str] = None, divisio
         done = [r for r in items if r["status"] == S_DONE]
         on_time = [r for r in done if r.get("finishedAt") and r.get("deadlineFinal")
                    and datetime.fromisoformat(r["finishedAt"]).astimezone(WIB).date() <= date.fromisoformat(r["deadlineFinal"])]
-        days = []
+        days, hrs = [], []
         for r in done:
             if r.get("acceptedAt") and r.get("finishedAt"):
                 a = datetime.fromisoformat(r["acceptedAt"]).astimezone(WIB).date()
                 f = datetime.fromisoformat(r["finishedAt"]).astimezone(WIB).date()
                 days.append(workdays_between(a, f, st))
+                hrs.append(work_minutes(datetime.fromisoformat(r["acceptedAt"]), datetime.fromisoformat(r["finishedAt"]), st) / 60)
         reviewed = [r for r in items if r["status"] in (S_APPROVED, S_DONE)]
         return {
             "total": total, "selesai": len(done), "onTimePct": pct(len(on_time), len(done)),
             "avgDays": round(sum(days) / len(days), 1) if days else None,
+            "avgHours": round(sum(hrs) / len(hrs), 1) if hrs else None,
             "avgRevisi": round(sum(r.get("revisionRound", 0) for r in reviewed) / len(reviewed), 2) if reviewed else None,
             "urgentPct": pct(sum(1 for r in items if r.get("isUrgent")), total),
             "returnedPct": pct(sum(1 for r in items if (r.get("briefCheck") or {}).get("returnedCount", 0) > 0), total),
@@ -1399,6 +1469,22 @@ async def dashboard(frm: Optional[str] = None, to: Optional[str] = None, divisio
     }
 
 
+OVERTIME_ACTIONS = {"Mulai dikerjakan", "Hasil dikirim ke review internal", "Diserahkan ke pengaju"}
+
+
+@app.get("/api/workhours")
+async def workhours(frm: str, to: str, u: dict = Depends(current_user)):
+    """Hitung menit jam kerja antara dua waktu (ISO, WIB bila tanpa zona). Dipakai untuk pengecekan."""
+    st = await get_settings()
+    try:
+        a, b = datetime.fromisoformat(frm), datetime.fromisoformat(to)
+    except Exception:
+        err(400, "Format waktu tidak valid.")
+    a = a if a.tzinfo else a.replace(tzinfo=WIB)
+    b = b if b.tzinfo else b.replace(tzinfo=WIB)
+    return {"minutes": work_minutes(a, b, st), "hoursPerDay": hours_per_day(st), "overtimeAtEnd": is_overtime(b, st)}
+
+
 def _wib_date(iso: Optional[str]) -> Optional[date]:
     try:
         return datetime.fromisoformat(iso).astimezone(WIB).date() if iso else None
@@ -1429,9 +1515,20 @@ async def performance(frm: Optional[str] = None, to: Optional[str] = None, u: di
         done = [r for r in items if r["status"] == S_DONE and r.get("acceptedAt") and r.get("finishedAt")]
         total_days, draft_days, wait_hours = [], [], []
         on_time = draft_on_time = draft_n = 0
+        overtime_acts, overtime_reqs = 0, 0
+        for r in items:  # lembur = aksi tim Creative di luar jam kerja
+            n = 0
+            for l in (r.get("log") or []):
+                if l.get("action") in OVERTIME_ACTIONS and l.get("by") == r.get("designerId"):
+                    try:
+                        n += 1 if is_overtime(datetime.fromisoformat(l["at"]), st) else 0
+                    except Exception:
+                        pass
+            overtime_acts += n
+            overtime_reqs += 1 if n else 0
         for r in done:
             a, f = _wib_date(r["acceptedAt"]), _wib_date(r["finishedAt"])
-            total_days.append(workdays_between(a, f, st))
+            total_days.append(work_minutes(datetime.fromisoformat(r["acceptedAt"]), datetime.fromisoformat(r["finishedAt"]), st) / 60)
             wait_hours.append(r.get("minutesWithRequester", 0) / 60)
             if r.get("deadlineFinal") and f <= date.fromisoformat(r["deadlineFinal"]):
                 on_time += 1
@@ -1439,7 +1536,7 @@ async def performance(frm: Optional[str] = None, to: Optional[str] = None, u: di
             first = (r.get("previewUrls") or [{}])[0].get("at")
             if r.get("acceptedAt") and first:
                 a, p = _wib_date(r["acceptedAt"]), _wib_date(first)
-                draft_days.append(workdays_between(a, p, st))
+                draft_days.append(work_minutes(datetime.fromisoformat(r["acceptedAt"]), datetime.fromisoformat(first), st) / 60)
                 draft_n += 1
                 if r.get("deadlineDraft") and p <= date.fromisoformat(r["deadlineDraft"]):
                     draft_on_time += 1
@@ -1447,21 +1544,24 @@ async def performance(frm: Optional[str] = None, to: Optional[str] = None, u: di
         bounced = sum(1 for r in items for l in (r.get("log") or []) if l.get("action") == "Dikembalikan dari review internal")
         return {
             "total": len(items), "selesai": len(done),
-            "avgDays": _avg(total_days), "minDays": min(total_days) if total_days else None, "maxDays": max(total_days) if total_days else None,
-            "avgDraftDays": _avg(draft_days), "draftOnTimePct": pct(draft_on_time, draft_n),
+            "avgHours": _avg(total_days), "minHours": round(min(total_days), 1) if total_days else None,
+            "maxHours": round(max(total_days), 1) if total_days else None,
+            "avgDraftHours": _avg(draft_days), "draftOnTimePct": pct(draft_on_time, draft_n),
+            "overtimeActions": overtime_acts, "overtimeRequests": overtime_reqs,
             "onTimePct": pct(on_time, len(done)),
             "avgRevisi": _avg([r.get("revisionRound", 0) for r in decided], 2),
             "sekaliJadiPct": pct(sum(1 for r in decided if not r.get("revisionRound")), len(decided)),
             "avgWaitHours": _avg(wait_hours), "internalBounce": bounced,
         }
 
+    hpd = hours_per_day(st)
     per_type = []
     for ty in st["types"]:
         items = [r for r in rows if r.get("type") == ty["name"]]
         if items:
             m = measure(items)
             per_type.append({"type": ty["name"], "media": ty.get("media"), "minLeadDays": ty.get("minLeadDays"),
-                             "overSla": bool(m["avgDays"] is not None and ty.get("minLeadDays") is not None and m["avgDays"] > ty["minLeadDays"]), **m})
+                             "overSla": bool(m["avgHours"] is not None and ty.get("minLeadDays") is not None and m["avgHours"] > ty["minLeadDays"] * hpd), **m})
     known = {ty["name"] for ty in st["types"]}
     other = [r for r in rows if r.get("type") not in known]
     if other:
@@ -1484,7 +1584,8 @@ async def performance(frm: Optional[str] = None, to: Optional[str] = None, u: di
                                  "capacity": x.get("capacity", 5), "active": await designer_load(x["id"]), **measure(items)})
         per_designer.sort(key=lambda p: -p["selesai"])
     assigned = [r for r in rows if r.get("designerId")]
-    return {"from": d_from.isoformat(), "to": d_to.isoformat(), "team": measure(assigned),
+    return {"from": d_from.isoformat(), "to": d_to.isoformat(), "team": measure(assigned), "hoursPerDay": hpd,
+            "workHours": st.get("workHours") or DEFAULT_SETTINGS["workHours"], "workDays": st.get("workDays"),
             "perType": sorted(per_type, key=lambda p: -p["total"]), "perDesigner": per_designer, "scope": scope}
 
 
