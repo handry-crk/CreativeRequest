@@ -185,7 +185,6 @@ export default function Queue() {
                 )
               })}
             </div>
-            <AnimatePresence mode="popLayout">
               <motion.div key={activeTab} className="space-y-3" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.04 } } }}>
                 {cards.filter((c) => c.status === activeTab).map((c) => (
                   <motion.div key={c.id} variants={{ hidden: { opacity: 0, y: 16 }, show: { opacity: 1, y: 0 } }}>
@@ -194,7 +193,6 @@ export default function Queue() {
                 ))}
                 {cards.filter((c) => c.status === activeTab).length === 0 && <p className="text-center text-muted font-semibold py-8">Tidak ada request di status ini.</p>}
               </motion.div>
-            </AnimatePresence>
           </div>
         </>
       )}

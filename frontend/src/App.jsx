@@ -128,7 +128,7 @@ function BottomLink({ to, icon: Icon, label, end }) {
 
 function Page({ children }) {
   return (
-    <motion.div initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ duration: 0.25, ease: 'easeOut' }}>
+    <motion.div initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.25, ease: 'easeOut' }}>
       <Suspense fallback={<Skeleton rows={4} />}>{children}</Suspense>
     </motion.div>
   )
@@ -171,7 +171,7 @@ export default function App() {
         </Routes>
       ) : (
         <NotifyProvider><Shell>
-          <AnimatePresence mode="wait" initial={false}>
+          {/* Tanpa animasi keluar: halaman baru langsung tampil, tidak bisa tertahan animasi halaman lama. */}
             <Routes location={loc} key={loc.pathname}>
               <Route path="/" element={<Page><Queue /></Page>} />
               <Route path="/ajukan" element={<NeedAuth><Page><Wizard /></Page></NeedAuth>} />
@@ -185,7 +185,6 @@ export default function App() {
               <Route path="/profil" element={<NeedAuth><Page><Profile /></Page></NeedAuth>} />
               <Route path="*" element={<Page><NotFound /></Page>} />
             </Routes>
-          </AnimatePresence>
         </Shell></NotifyProvider>
       )}
     </MotionConfig>

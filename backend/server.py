@@ -516,6 +516,78 @@ async def notify(user_id: Optional[str], kind: str, title: str, body: str, r: di
             asyncio.get_running_loop().run_in_executor(None, _send_email, target["email"], f"[{r.get('code')}] {title}", html)
 
 
+async def lead_ids() -> List[str]:
+    ids = [x["id"] async for x in db.users.find({"role": "Creative Lead", "active": True}) if x.get("approved") is not False]
+    if not ids:  # belum ada Creative Lead: kabari Admin
+        ids = [x["id"] async for x in db.users.find({"role": "Admin", "active": True})]
+    return ids
+
+
+async def manager_ids(division: str) -> List[str]:
+    return [x["id"] async for x in db.users.find({"role": "Manager Divisi", "division": division, "active": True}) if x.get("approved") is not False]
+
+
+async def notify_many(user_ids: List[str], kind: str, title: str, body: str, r: dict, actor: dict):
+    for uid in dict.fromkeys(user_ids):
+        await notify(uid, kind, title, body, r, actor)
+
+
+SYSTEM = {"id": "system", "name": "Pengingat otomatis"}
+REMIND_REVIEW_DAYS = 2      # hasil menunggu review pengaju
+REMIND_INCOMPLETE_DAYS = 1  # brief dikembalikan belum dilengkapi
+REMIND_CHECK_DAYS = 1       # brief menunggu dicek Creative Lead
+
+
+async def run_reminders(as_of: Optional[date] = None) -> dict:
+    """Pengingat untuk request yang menunggu seseorang. Paling banyak satu kali per hari kerja per request."""
+    st = await get_settings()
+    today = as_of or today_wib()
+    sent = {"review": 0, "lengkapi": 0, "cek-brief": 0}
+    if not is_workday(today, st):
+        return {"sent": sent, "note": "Bukan hari kerja."}
+    leads = None
+    async for r in db.requests.find({"status": {"$in": [S_REVIEW, S_INCOMPLETE, S_SUBMITTED]}}):
+        clean(r)
+        try:
+            since = datetime.fromisoformat(r.get("statusSince") or r["updatedAt"]).astimezone(WIB).date()
+        except Exception:
+            continue
+        waited = workdays_between(since, today, st)
+        last = (r.get("remind") or {}).get(r["status"])
+        if last == today.isoformat():
+            continue
+        title = f'"{r.get("title")}"'
+        if r["status"] == S_REVIEW and waited >= REMIND_REVIEW_DAYS:
+            await notify(r.get("requesterId"), "pengingat", "Hasil masih menunggu review kamu",
+                         f"{title} sudah {waited} hari kerja menunggu. Setujui atau minta revisi supaya tidak tertahan.", r, SYSTEM)
+            sent["review"] += 1
+        elif r["status"] == S_INCOMPLETE and waited >= REMIND_INCOMPLETE_DAYS:
+            await notify(r.get("requesterId"), "pengingat", "Brief belum dilengkapi",
+                         f"{title} dikembalikan {waited} hari kerja lalu dan belum masuk antrean. Lengkapi supaya bisa dikerjakan.", r, SYSTEM)
+            sent["lengkapi"] += 1
+        elif r["status"] == S_SUBMITTED and waited >= REMIND_CHECK_DAYS:
+            if leads is None:
+                leads = await lead_ids()
+            await notify_many(leads, "pengingat", "Brief menunggu dicek",
+                              f"{title} dari {r.get('division')} sudah {waited} hari kerja menunggu cek brief.", r, SYSTEM)
+            sent["cek-brief"] += 1
+        else:
+            continue
+        await db.requests.update_one({"id": r["id"]}, {"$set": {f"remind.{r['status']}": today.isoformat()}})
+    return {"sent": sent, "asOf": today.isoformat()}
+
+
+async def reminder_loop():
+    """Jalan tiap 30 menit; mengirim pengingat sekali sehari mulai pukul 09.00 WIB."""
+    while True:
+        try:
+            if datetime.now(WIB).hour >= 9:
+                await run_reminders()
+        except Exception as e:  # jangan sampai loop berhenti
+            log.warning("Pengingat gagal: %s", e)
+        await asyncio.sleep(1800)
+
+
 CHANGELOG_SEED = [
     {"id": "2026-11-12-audit", "date": "2026-11-12", "title": "Cek brief lebih ketat, deadline lebih terlihat",
      "items": ["Brief hanya bisa diterima setelah 6 poin cek brief lengkap.",
@@ -527,6 +599,11 @@ CHANGELOG_SEED = [
      "items": ["Ikon lonceng memberi kabar saat hasil desain siap direview.",
                "Kabar juga muncul saat revisi selesai dikerjakan dan saat file final diserahkan.",
                "Info pembaruan fitur seperti ini tampil setiap ada yang baru."]},
+    {"id": "2026-12-09-pengingat", "date": "2026-12-09", "title": "Kabar untuk tim Creative dan pengingat otomatis",
+     "items": ["Creative Lead dapat kabar saat ada brief baru dan saat hasil menunggu review internal.",
+               "Desainer dapat kabar saat ditugaskan, saat pengaju minta revisi, dan saat hasil disetujui.",
+               "Pengaju dapat kabar saat brief diterima atau dikembalikan.",
+               "Pengingat otomatis untuk hasil yang belum direview 2 hari kerja dan brief yang belum dilengkapi."]},
 ]
 
 
@@ -549,6 +626,8 @@ async def startup():
     for e in CHANGELOG_SEED:
         if not await db.changelog.find_one({"id": e["id"]}):
             await db.changelog.insert_one({**e, "createdAt": e["date"] + "T00:00:00+00:00", "seed": True})
+    if os.environ.get("DISABLE_REMINDERS", "").lower() != "true":
+        asyncio.get_running_loop().create_task(reminder_loop())
     if await db.brandkit.count_documents({}) == 0:
         for i, it in enumerate(DEFAULT_BRAND_KIT):
             await db.brandkit.insert_one({"id": str(uuid.uuid4()), "order": i, "link": "", "meta": {}, **it})
@@ -854,8 +933,12 @@ async def submit(rid: str, u: dict = Depends(current_user)):
     if urgent and not (r.get("urgentApproval") or {}).get("leadAt"):
         r["urgentApproval"] = r.get("urgentApproval") or {"managerId": None, "managerAt": None, "leadId": None, "leadAt": None}
         set_status(r, u, S_URGENT, "Brief diajukan (urgent)", r.get("urgentReason", ""))
+        await notify_many(await manager_ids(r["division"]) + await lead_ids(), "urgent", "Request urgent butuh persetujuan",
+                          f"\"{r.get('title')}\" dari {r['division']} diajukan mendadak. Alasan: {r.get('urgentReason')}", r, u)
     else:
         set_status(r, u, S_SUBMITTED, "Brief diajukan")
+        await notify_many(await lead_ids(), "brief-baru", "Brief baru menunggu dicek",
+                          f"\"{r.get('title')}\" dari {r['division']}, butuh {r.get('neededDate')}.", r, u)
     for attempt in range(5):
         try:
             await save_request(r)
@@ -884,6 +967,7 @@ async def approve_urgent(rid: str, body: Dict[str, Any] = Body(default={}), u: d
             err(400, "Isi alasan penolakan.")
         r["rejectReason"] = body["note"]
         set_status(r, u, S_REJECTED, "Urgent ditolak", body["note"])
+        await notify(r.get("requesterId"), "ditolak", "Request urgent ditolak", f"\"{r.get('title')}\". Alasan: {body['note']}", r, u)
     else:
         did = False
         if u["role"] == "Manager Divisi" and u["division"] == r["division"] and not ap.get("managerAt"):
@@ -908,6 +992,10 @@ async def approve_urgent(rid: str, body: Dict[str, Any] = Body(default={}), u: d
         add_log(r, u, "Urgent disetujui")
         if ap.get("managerAt") and ap.get("leadAt"):
             set_status(r, u, S_SUBMITTED, "Urgent disetujui lengkap")
+            await notify_many(await lead_ids(), "brief-baru", "Brief urgent menunggu dicek",
+                              f"\"{r.get('title')}\" dari {r['division']} sudah disetujui sebagai urgent, butuh {r.get('neededDate')}.", r, u)
+            await notify(r.get("requesterId"), "brief-diterima", "Request urgent disetujui",
+                         f"\"{r.get('title')}\" lanjut ke cek brief.", r, u)
     await save_request(r)
     return full(r, await get_settings())
 
@@ -934,11 +1022,14 @@ async def check_brief(rid: str, body: Dict[str, Any] = Body(...), u: dict = Depe
                    "returnedCount": bc.get("returnedCount", 0) + 1})
         r["briefCheck"] = bc
         set_status(r, u, S_INCOMPLETE, "Brief dikembalikan", note)
+        await notify(r.get("requesterId"), "brief-dikembalikan", "Brief perlu dilengkapi",
+                     f"\"{r.get('title')}\": {len(missing)} hal perlu ditambah. Catatan: {note}", r, u)
     elif decision == "tolak":
         if not note:
             err(400, "Isi alasan penolakan.")
         r["rejectReason"] = note
         set_status(r, u, S_REJECTED, "Request ditolak", note)
+        await notify(r.get("requesterId"), "ditolak", "Request ditolak", f"\"{r.get('title')}\". Alasan: {note}", r, u)
     elif decision == "terima":
         unticked = [i for i in BRIEF_CHECK_ITEMS if i not in (body.get("checked") or [])]
         if unticked:
@@ -962,6 +1053,10 @@ async def check_brief(rid: str, body: Dict[str, Any] = Body(...), u: dict = Depe
         bc.update({"missing": [], "note": note, "by": u["name"], "at": now_iso()})
         r["briefCheck"] = bc
         set_status(r, u, S_QUEUE, "Brief diterima", f"Desainer: {d['name']}")
+        await notify(d["id"], "ditugaskan", "Request baru untuk kamu",
+                     f"\"{r.get('title')}\" dari {r['division']}. Draft pertama paling lambat {r['deadlineDraft']}, final {r['deadlineFinal']}.", r, u)
+        await notify(r.get("requesterId"), "brief-diterima", "Brief diterima, masuk antrean",
+                     f"\"{r.get('title')}\" dikerjakan {d['name']}.", r, u)
     else:
         err(400, "Pilih keputusan: terima, kembalikan, atau tolak.")
     await save_request(r)
@@ -1010,6 +1105,8 @@ async def to_internal_review(rid: str, body: Dict[str, Any] = Body(...), u: dict
     for n in r.get("revisionNotes", []):
         n["resolved"] = True
     set_status(r, u, S_INTERNAL, "Hasil dikirim ke review internal")
+    await notify_many(await lead_ids(), "review-internal", "Hasil menunggu review internal",
+                      f"\"{r.get('title')}\" dari {r.get('designerName')} siap dicek sebelum dikirim ke pengaju.", r, u)
     await save_request(r)
     return full(r, await get_settings())
 
@@ -1026,6 +1123,8 @@ async def internal_review(rid: str, body: Dict[str, Any] = Body(...), u: dict = 
         if not (body.get("note") or "").strip():
             err(400, "Tulis catatan untuk desainer.")
         set_status(r, u, S_WORK, "Dikembalikan dari review internal", body["note"])
+        await notify(r.get("designerId"), "revisi-diminta", "Dikembalikan dari review internal",
+                     f"\"{r.get('title')}\". Catatan: {body['note']}", r, u)
     else:
         items = body.get("items") or {}
         unticked = [i for i in INTERNAL_REVIEW_ITEMS if not items.get(i)]
@@ -1063,6 +1162,8 @@ async def request_revision(rid: str, body: Dict[str, Any] = Body(...), u: dict =
         "text": text, "link": safe_url(body.get("link"), "Lampiran revisi"), "resolved": False, "at": now_iso(),
     })
     set_status(r, u, S_REVISION, f"Minta revisi (ronde {r['revisionRound']})", text)
+    await notify(r.get("designerId"), "revisi-diminta", f"Pengaju minta revisi (ronde {r['revisionRound']})",
+                 f"\"{r.get('title')}\": {text[:160]}", r, u)
     await save_request(r)
     return full(r, await get_settings())
 
@@ -1076,6 +1177,8 @@ async def approve(rid: str, u: dict = Depends(current_user)):
         err(400, "Hasil hanya bisa disetujui saat status Review Requester.")
     r["approvedAt"] = now_iso()
     set_status(r, u, S_APPROVED, "Hasil disetujui pengaju")
+    await notify(r.get("designerId"), "disetujui", "Hasil disetujui pengaju",
+                 f"\"{r.get('title')}\" disetujui{' tanpa revisi' if not r.get('revisionRound') else ''}. Siapkan file final dan serahkan.", r, u)
     await save_request(r)
     out = full(r, await get_settings())
     out["celebrate"] = "sekali-jadi" if r.get("revisionRound", 0) == 0 else "disetujui"
@@ -1330,10 +1433,17 @@ async def read_notifications(body: Dict[str, Any] = Body(default={}), u: dict = 
     return await list_notifications(u)
 
 
+@app.post("/api/jobs/reminders/run")
+async def reminders_run(body: Dict[str, Any] = Body(default={}), u: dict = Depends(current_user)):
+    """Jalankan pengingat sekarang (Admin). asOf dipakai untuk uji: anggap hari ini tanggal tersebut."""
+    require_roles(u, {"Admin"})
+    return await run_reminders(parse_date(body["asOf"]) if body.get("asOf") else None)
+
+
 @app.get("/api/changelog")
 async def changelog(u: dict = Depends(current_user)):
     entries = [clean(e) async for e in db.changelog.find({})]
-    entries.sort(key=lambda e: (e["date"], e.get("createdAt", "")), reverse=True)
+    entries.sort(key=lambda e: (e["date"], e.get("createdAt", ""), e["id"]), reverse=True)
     seen = set(u.get("changelogSeen") or [])
     if "changelogSeen" not in u:  # pengguna yang belum pernah melihat: cukup tampilkan yang terbaru
         unseen = [e["id"] for e in entries[:1]]

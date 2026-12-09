@@ -203,10 +203,21 @@ check("-> Review Requester", r.get("status") == "Review Requester", r)
 
 print("Notifikasi")
 s, n = call("GET", "/api/notifications", None, tari)
-check("Pengaju dapat kabar: hasil siap direview", n["unread"] == 1 and n["items"][0]["kind"] == "hasil-siap" and n["items"][0]["requestId"] == rid, n)
-check("Desainer dan divisi lain tidak dapat kabar itu", call("GET", "/api/notifications", None, dina)[1]["unread"] == 0 and call("GET", "/api/notifications", None, lia)[1]["unread"] == 0)
+check("Pengaju dapat kabar: hasil siap direview", n["items"][0]["kind"] == "hasil-siap" and n["items"][0]["requestId"] == rid, n["items"][:1])
+tk = [x["kind"] for x in n["items"]]
+check("Pengaju dapat kabar brief dikembalikan dan brief diterima", "brief-dikembalikan" in tk and "brief-diterima" in tk, tk)
+dk = [x["kind"] for x in call("GET", "/api/notifications", None, dina)[1]["items"]]
+check("Desainer dapat kabar ditugaskan (2 request), bukan kabar milik pengaju", dk.count("ditugaskan") == 2 and "hasil-siap" not in dk, dk)
+ak = [x["kind"] for x in call("GET", "/api/notifications", None, agoy)[1]["items"]]
+check("Creative Lead dapat kabar brief baru, urgent, dan review internal", "brief-baru" in ak and "urgent" in ak and "review-internal" in ak, ak)
+bk = [x["kind"] for x in call("GET", "/api/notifications", None, budi)[1]["items"]]
+check("Manager divisi dapat kabar persetujuan urgent", bk == ["urgent"], bk)
+check("Divisi lain tidak dapat kabar apa pun", call("GET", "/api/notifications", None, lia)[1]["items"] == [])
+check("Pelaku tidak mengabari dirinya sendiri", "hasil-siap" not in ak and all(x["byName"] != "Agoy T" for x in call("GET", "/api/notifications", None, agoy)[1]["items"]))
+call("POST", "/api/notifications/read", {}, tari)
+s, n = call("GET", "/api/notifications", None, tari)
+call("POST", "/api/notifications/read", {}, dina)
 check("Notifikasi tanpa login ditolak", call("GET", "/api/notifications")[0] == 401)
-s, n = call("POST", "/api/notifications/read", {"ids": [n["items"][0]["id"]]}, tari)
 check("Tandai sudah dibaca", n["unread"] == 0, n)
 check("Tidak bisa menandai milik orang lain", call("POST", "/api/notifications/read", {"ids": [n["items"][0]["id"]]}, lia)[1]["unread"] == 0 and call("GET", "/api/notifications", None, tari)[1]["items"][0]["read"] is True)
 
@@ -223,6 +234,30 @@ for rnd in (1, 2):
 s, n = call("GET", "/api/notifications", None, tari)
 kinds = [x["kind"] for x in n["items"]]
 check("Pengaju dapat kabar tiap revisi selesai dikerjakan (2 kali)", kinds.count("revisi-selesai") == 2 and n["unread"] == 2 and "Revisi ke-2" in n["items"][0]["title"], kinds)
+dn = call("GET", "/api/notifications", None, dina)[1]
+check("Desainer dapat kabar tiap pengaju minta revisi (2 kali)", [x["kind"] for x in dn["items"]].count("revisi-diminta") == 2 and dn["unread"] == 2, dn["unread"])
+
+print("Pengingat otomatis")
+future = date.today()
+for _ in range(3):
+    future += timedelta(days=1)
+    while future.isoweekday() == 7:
+        future += timedelta(days=1)
+check("Pengingat hanya bisa dijalankan Admin", call("POST", "/api/jobs/reminders/run", {}, agoy)[0] == 403)
+s, x = call("POST", "/api/jobs/reminders/run", {}, admin)
+check("Hari ini belum ada yang perlu diingatkan", s == 200 and sum(x["sent"].values()) == 0, x)
+s, x = call("POST", "/api/jobs/reminders/run", {"asOf": future.isoformat()}, admin)
+check("3 hari kerja kemudian: pengaju diingatkan review hasil", x["sent"]["review"] == 1, x)
+n = call("GET", "/api/notifications", None, tari)[1]
+check("Pengingat muncul di lonceng pengaju", n["items"][0]["kind"] == "pengingat" and "menunggu review" in n["items"][0]["title"], n["items"][:1])
+s, x = call("POST", "/api/jobs/reminders/run", {"asOf": future.isoformat()}, admin)
+check("Di hari yang sama tidak diingatkan dua kali", sum(x["sent"].values()) == 0, x)
+sun = future
+while sun.isoweekday() != 7:
+    sun += timedelta(days=1)
+s, x = call("POST", "/api/jobs/reminders/run", {"asOf": sun.isoformat()}, admin)
+check("Hari Minggu tidak ada pengingat", sum(x["sent"].values()) == 0, x)
+
 res = call("POST", f"/api/requests/{rid}/request-revision", {"text": "Revisi 3"}, tari)
 check("Revisi ke-3 ditolak", res[0] == 400 and "Nyawa revisi habis" in msg(res), res)
 
@@ -242,6 +277,7 @@ check("Selesai; nama tidak sesuai pola hanya peringatan", r.get("status") == "Se
 
 s, n = call("GET", "/api/notifications", None, tari)
 check("Pengaju dapat kabar file final diserahkan", n["items"][0]["kind"] == "selesai", n["items"][:1])
+check("Desainer dapat kabar hasil disetujui", "disetujui" in [x["kind"] for x in call("GET", "/api/notifications", None, dina)[1]["items"]])
 s, n = call("POST", "/api/notifications/read", {}, tari)
 check("Tandai semua dibaca", n["unread"] == 0)
 

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { toast } from 'sonner'
-import { Bell, CheckCheck, PartyPopper, Pencil, Sparkles, ThumbsUp } from 'lucide-react'
+import { AlarmClock, Bell, CheckCheck, Eye, Flame, Inbox, PartyPopper, Pencil, Play, Sparkles, ThumbsUp, Undo2 } from 'lucide-react'
 import { api, blip, fmtDate, fmtDateTime, useApp } from './lib.jsx'
 import { Btn, Mascot, Modal, spring } from './ui.jsx'
 
@@ -10,6 +10,16 @@ const KIND = {
   'hasil-siap': { icon: ThumbsUp, tone: 'bg-[#BFE3FF]' },
   'revisi-selesai': { icon: Pencil, tone: 'bg-brand-tint' },
   selesai: { icon: PartyPopper, tone: 'bg-brand-sun' },
+  'brief-baru': { icon: Inbox, tone: 'bg-brand-cream' },
+  urgent: { icon: Flame, tone: 'bg-brand text-white' },
+  ditugaskan: { icon: Play, tone: 'bg-brand-orange' },
+  'review-internal': { icon: Eye, tone: 'bg-[#DCCBFF]' },
+  'revisi-diminta': { icon: Pencil, tone: 'bg-brand-tint' },
+  disetujui: { icon: ThumbsUp, tone: 'bg-[#C9F0D6]' },
+  'brief-diterima': { icon: ThumbsUp, tone: 'bg-[#C9F0D6]' },
+  'brief-dikembalikan': { icon: Undo2, tone: 'bg-brand-tint' },
+  ditolak: { icon: Undo2, tone: 'bg-ink/20' },
+  pengingat: { icon: AlarmClock, tone: 'bg-brand-sun' },
 }
 
 const Ctx = createContext(null)
@@ -86,7 +96,7 @@ export function NotifyProvider({ children }) {
           <div className="text-center py-6">
             <div className="flex justify-center"><Mascot mood="senang" size={84} /></div>
             <p className="font-display font-extrabold text-lg mt-2">Belum ada kabar.</p>
-            <p className="text-sm text-muted font-semibold">Kabar muncul saat hasil desain siap direview, revisi selesai, atau file final diserahkan.</p>
+            <p className="text-sm text-muted font-semibold">Kabar muncul setiap ada request yang menunggu tindakan kamu atau berubah status.</p>
           </div>
         ) : (
           <>
@@ -97,7 +107,7 @@ export function NotifyProvider({ children }) {
                 return (
                   <li key={n.id}>
                     <button onClick={() => openItem(n)} className={`w-full text-left flex gap-3 rounded-xl border-2 border-ink p-3 ${n.read ? 'bg-card opacity-70' : 'bg-brand-sun/30'}`}>
-                      <span className={`w-10 h-10 rounded-full border-2 border-ink flex items-center justify-center shrink-0 text-brand-char ${k.tone}`}><k.icon size={18} /></span>
+                      <span className={`w-10 h-10 rounded-full border-2 border-ink flex items-center justify-center shrink-0 ${k.tone.includes('text-white') ? '' : 'text-brand-char'} ${k.tone}`}><k.icon size={18} /></span>
                       <span className="min-w-0">
                         <span className="flex items-center gap-2 font-bold leading-snug">{!n.read && <span className="w-2.5 h-2.5 rounded-full bg-brand shrink-0" aria-label="Belum dibaca" />}{n.title}</span>
                         <span className="block text-sm font-medium">{n.body}</span>
