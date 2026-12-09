@@ -41,6 +41,7 @@ export default function Dashboard() {
   const [division, setDivision] = useState('')
   const [from, to] = P[period]
   const { data: d } = useLoad(() => api(`/dashboard?frm=${from}&to=${to}${division ? `&division=${encodeURIComponent(division)}` : ''}`), [from, to, division])
+  const { data: pf } = useLoad(() => api(`/performance?frm=${from}&to=${to}`), [from, to])
 
   const exportCsv = async () => {
     try {
@@ -182,6 +183,110 @@ export default function Dashboard() {
             ))}
           </div>
         </Panel>
+      </div>
+
+      {pf && <Performance pf={pf} />}
+    </div>
+  )
+}
+
+const hari = (v) => (v === null || v === undefined ? '-' : `${fmtNum(v, 1)} hari`)
+
+function Stat({ label, value, warn }) {
+  return (
+    <div className={`rounded-xl border-2 border-ink px-2.5 py-2 ${warn ? 'bg-brand-tint text-brand-char' : 'bg-paper'}`}>
+      <div className="font-display font-black text-xl leading-none tabular-nums">{value}</div>
+      <div className="text-[11px] font-bold mt-1 leading-tight">{label}</div>
+    </div>
+  )
+}
+
+function Performance({ pf }) {
+  const tm = pf.team
+  const types = pf.perType
+  const timed = types.filter((x) => x.avgDays !== null)
+  const scale = Math.max(1, ...timed.map((x) => Math.max(x.maxDays ?? x.avgDays, x.minLeadDays || 0)))
+  const slowest = [...timed].sort((a, b) => b.avgDays - a.avgDays)[0]
+  const over = timed.filter((x) => x.overSla)
+  const insight = timed.length === 0
+    ? 'Belum ada request selesai di periode ini, jadi lama pengerjaan belum bisa dihitung.'
+    : `Paling lama: ${slowest.type} (${hari(slowest.avgDays)} kerja).` + (over.length ? ` ${over.length} jenis rata-ratanya melewati batas minimal pengajuan: ${over.map((x) => x.type.split(' / ')[0]).join(', ')}.` : ' Semua jenis masih di dalam batas minimal pengajuan.')
+  return (
+    <div className="mt-8">
+      <h2 className="title-xl text-3xl md:text-4xl mb-1">Performa tim Creative</h2>
+      <p className="text-sm font-semibold text-muted mb-4">Lama pengerjaan dihitung dalam hari kerja, dari brief diterima sampai file final diserahkan. Mengikuti periode di atas, semua divisi.</p>
+
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-5">
+        <Tile label="Rata-rata lama pengerjaan" value={tm.avgDays} digits={1} hint="hari kerja" tone="!bg-brand-sun text-brand-char" />
+        <Tile label="Rata-rata ke draft pertama" value={tm.avgDraftDays} digits={1} hint="hari kerja" />
+        <Tile label="Selesai tepat waktu" value={tm.onTimePct} suffix="%" />
+        <Tile label="Sekali jadi (tanpa revisi)" value={tm.sekaliJadiPct} suffix="%" />
+        <Tile label="Rata-rata ronde revisi" value={tm.avgRevisi} digits={1} />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4">
+        <Panel title="Rata-rata lama pengerjaan per jenis request" insight={insight}>
+          <div className="space-y-3 mb-4">
+            {timed.map((x, i) => (
+              <div key={x.type}>
+                <div className="flex justify-between gap-2 text-sm font-bold"><span className="truncate">{x.type}</span><span className={`whitespace-nowrap ${x.overSla ? 'text-brand' : ''}`}>{hari(x.avgDays)}</span></div>
+                <div className="relative h-5 rounded-full border-2 border-ink bg-card overflow-visible mt-0.5">
+                  <motion.div className={`h-full rounded-full ${x.overSla ? 'bg-brand' : 'bg-brand-orange'}`} initial={{ width: 0 }} whileInView={{ width: `${Math.max(3, (x.avgDays / scale) * 100)}%` }} viewport={{ once: true }} transition={{ duration: 0.5, delay: i * 0.05 }} />
+                  {x.minLeadDays != null && <span className="absolute -top-1.5 -bottom-1.5 w-1 bg-ink rounded" style={{ left: `calc(${(x.minLeadDays / scale) * 100}% - 2px)` }} title={`Batas minimal pengajuan ${x.minLeadDays} hari kerja`} />}
+                </div>
+              </div>
+            ))}
+            {timed.length > 0 && <p className="text-xs font-semibold text-muted"><span className="inline-block w-1 h-3 bg-ink rounded align-middle mr-1.5" />Garis hitam = batas minimal hari kerja saat mengajukan (SLA). Batang merah = rata-rata melewati batas itu.</p>}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm min-w-[640px]">
+              <thead><tr className="text-left text-xs text-muted">{['Jenis request', 'Selesai / total', 'Rata-rata', 'Tercepat – terlama', 'Draft pertama', 'Batas SLA', 'Tepat waktu', 'Revisi'].map((h) => <th key={h} className="py-2 pr-3 font-bold">{h}</th>)}</tr></thead>
+              <tbody>
+                {types.map((x) => (
+                  <tr key={x.type} className="border-t border-ink/10 font-semibold">
+                    <td className="py-2 pr-3">{x.type}</td>
+                    <td className="tabular-nums">{x.selesai} / {x.total}</td>
+                    <td className={`tabular-nums ${x.overSla ? 'text-brand font-extrabold' : ''}`}>{hari(x.avgDays)}</td>
+                    <td className="tabular-nums">{x.minDays === null ? '-' : `${x.minDays} – ${x.maxDays} hari`}</td>
+                    <td className="tabular-nums">{hari(x.avgDraftDays)}</td>
+                    <td className="tabular-nums">{x.minLeadDays == null ? '-' : `${x.minLeadDays} hari`}</td>
+                    <td className="tabular-nums">{pctTxt(x.onTimePct)}</td>
+                    <td className="tabular-nums">{fmtNum(x.avgRevisi, 1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {types.some((x) => x.selesai > 0 && x.selesai < 3) && <p className="text-xs font-semibold text-muted mt-2">Jenis dengan kurang dari 3 request selesai belum bisa dijadikan patokan.</p>}
+        </Panel>
+
+        {pf.scope !== 'none' && (
+          <Panel title={pf.scope === 'self' ? 'Performa saya' : 'Performa per desainer'} insight={pf.scope === 'self' ? 'Hanya kamu dan Creative Lead yang melihat angka ini.' : 'Hanya Creative Lead dan Admin yang melihat semua desainer.'}>
+            <div className="grid md:grid-cols-2 gap-3">
+              {pf.perDesigner.map((x) => (
+                <div key={x.id} className="rounded-2xl border-2 border-ink p-3 bg-card">
+                  <div className="flex items-center gap-2.5 mb-2.5">
+                    <Avatar user={x} size={40} />
+                    <div className="min-w-0"><div className="font-display font-extrabold truncate">{x.name}</div><div className="text-xs font-semibold text-muted">{x.specialty} · {x.active}/{x.capacity} aktif sekarang</div></div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Stat label="Selesai / ditangani" value={`${x.selesai}/${x.total}`} />
+                    <Stat label="Rata-rata hari kerja" value={x.avgDays === null ? '-' : fmtNum(x.avgDays, 1)} />
+                    <Stat label="Hari ke draft pertama" value={x.avgDraftDays === null ? '-' : fmtNum(x.avgDraftDays, 1)} />
+                    <Stat label="Draft tepat waktu" value={pctTxt(x.draftOnTimePct)} warn={x.draftOnTimePct !== null && x.draftOnTimePct < 80} />
+                    <Stat label="Final tepat waktu" value={pctTxt(x.onTimePct)} warn={x.onTimePct !== null && x.onTimePct < 80} />
+                    <Stat label="Sekali jadi" value={pctTxt(x.sekaliJadiPct)} />
+                    <Stat label="Rata-rata revisi" value={fmtNum(x.avgRevisi, 1)} />
+                    <Stat label="Dikembalikan review internal" value={x.internalBounce} />
+                    <Stat label="Jam menunggu pengaju" value={x.avgWaitHours === null ? '-' : fmtNum(x.avgWaitHours, 1)} />
+                  </div>
+                </div>
+              ))}
+            </div>
+            {pf.perDesigner.length === 0 && <p className="font-semibold text-muted">Belum ada desainer terdaftar.</p>}
+            <p className="text-xs font-semibold text-muted mt-3">Jumlah revisi dan lama pengerjaan juga dipengaruhi kelengkapan brief dan kecepatan pengaju merespons, jadi baca bersama kolom "Jam menunggu pengaju".</p>
+          </Panel>
+        )}
       </div>
     </div>
   )

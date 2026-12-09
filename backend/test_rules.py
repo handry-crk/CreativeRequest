@@ -306,6 +306,22 @@ extra = 1 if date.today().isoweekday() != 7 else 0  # request "Hari ini" yang di
 check("Dashboard: hitungan Operasional (total, urgent, brief dikembalikan, tepat waktu)",
       ops["total"] == 2 + extra and round(ops["urgentPct"] * ops["total"] / 100) == 1 and round(ops["returnedPct"] * ops["total"] / 100) == 1 and d["totals"]["onTimePct"] == 100.0, ops)
 
+print("Performa")
+s, pf = call("GET", "/api/performance", None, agoy)
+fl = [x for x in pf["perType"] if x["type"] == "Flyer / Poster / Voucher"][0]
+check("Per jenis: Flyer 1 selesai, rata-rata 0 hari kerja, draft 0 hari, 2 ronde revisi, 0% sekali jadi",
+      fl["selesai"] == 1 and fl["avgDays"] == 0 and fl["avgDraftDays"] == 0 and fl["avgRevisi"] == 2 and fl["sekaliJadiPct"] == 0 and fl["onTimePct"] == 100.0 and fl["minLeadDays"] == 3 and fl["overSla"] is False, fl)
+dn = [x for x in pf["perDesigner"] if x["name"] == "Dina T"][0]
+check("Lead melihat semua desainer; Dina: 2 ditangani, 1 selesai, draft tepat waktu 100%",
+      pf["scope"] == "all" and len(pf["perDesigner"]) >= 2 and dn["total"] == 2 and dn["selesai"] == 1 and dn["draftOnTimePct"] == 100.0, dn)
+s, pd = call("GET", "/api/performance", None, dina)
+check("Desainer hanya melihat performanya sendiri", pd["scope"] == "self" and [x["name"] for x in pd["perDesigner"]] == ["Dina T"])
+s, pr = call("GET", "/api/performance", None, tari)
+check("Pengaju melihat rata-rata per jenis, tanpa data per desainer", pr["scope"] == "none" and pr["perDesigner"] == [] and len(pr["perType"]) >= 1)
+check("Performa tanpa login ditolak", call("GET", "/api/performance")[0] == 401)
+far = (date.today() + timedelta(days=400)).isoformat()
+check("Periode tanpa data tidak error", call("GET", f"/api/performance?frm={far}&to={far}", None, agoy)[1]["perType"] == [])
+
 print("Login")
 for i in range(4):
     call("POST", "/api/auth/login", {"userId": lia_id, "pin": "000000"})

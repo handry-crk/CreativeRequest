@@ -603,7 +603,9 @@ CHANGELOG_SEED = [
      "items": ["Creative Lead dapat kabar saat ada brief baru dan saat hasil menunggu review internal.",
                "Desainer dapat kabar saat ditugaskan, saat pengaju minta revisi, dan saat hasil disetujui.",
                "Pengaju dapat kabar saat brief diterima atau dikembalikan.",
-               "Pengingat otomatis untuk hasil yang belum direview 2 hari kerja dan brief yang belum dilengkapi."]},
+               "Pengingat otomatis untuk hasil yang belum direview 2 hari kerja dan brief yang belum dilengkapi."]},    {"id": "2026-12-09-performa", "date": "2026-12-09", "title": "Performa tim Creative di Dashboard",
+     "items": ["Rata-rata lama pengerjaan per jenis request, dibandingkan dengan batas minimal pengajuan.",
+               "Creative Lead melihat performa tiap desainer; desainer melihat performanya sendiri."]},
 ]
 
 
@@ -1395,6 +1397,95 @@ async def dashboard(frm: Optional[str] = None, to: Optional[str] = None, divisio
         "perType": sorted(per_type, key=lambda x: -x["total"]),
         "perDesigner": per_designer, "weekly": [weeks[k] for k in sorted(weeks)], "overdue": overdue,
     }
+
+
+def _wib_date(iso: Optional[str]) -> Optional[date]:
+    try:
+        return datetime.fromisoformat(iso).astimezone(WIB).date() if iso else None
+    except Exception:
+        return None
+
+
+def _avg(vals: List[float], nd: int = 1) -> Optional[float]:
+    return round(sum(vals) / len(vals), nd) if vals else None
+
+
+@app.get("/api/performance")
+async def performance(frm: Optional[str] = None, to: Optional[str] = None, u: dict = Depends(current_user)):
+    """Lama pengerjaan per jenis request (semua pengguna) dan performa per desainer
+    (Creative Lead/Admin melihat semua; desainer melihat dirinya sendiri)."""
+    st = await get_settings()
+    t = today_wib()
+    d_from = parse_date(frm) if frm else t.replace(day=1)
+    d_to = parse_date(to) if to else t
+    rows = []
+    async for r in db.requests.find({"status": {"$nin": [S_DRAFT, S_CANCELLED, S_REJECTED]}}):
+        clean(r)
+        d = _wib_date(r.get("submittedAt") or r["createdAt"])
+        if d and d_from <= d <= d_to:
+            rows.append(r)
+
+    def measure(items: List[dict]) -> dict:
+        done = [r for r in items if r["status"] == S_DONE and r.get("acceptedAt") and r.get("finishedAt")]
+        total_days, draft_days, wait_hours = [], [], []
+        on_time = draft_on_time = draft_n = 0
+        for r in done:
+            a, f = _wib_date(r["acceptedAt"]), _wib_date(r["finishedAt"])
+            total_days.append(workdays_between(a, f, st))
+            wait_hours.append(r.get("minutesWithRequester", 0) / 60)
+            if r.get("deadlineFinal") and f <= date.fromisoformat(r["deadlineFinal"]):
+                on_time += 1
+        for r in items:  # draft pertama = hasil pertama yang dikirim desainer
+            first = (r.get("previewUrls") or [{}])[0].get("at")
+            if r.get("acceptedAt") and first:
+                a, p = _wib_date(r["acceptedAt"]), _wib_date(first)
+                draft_days.append(workdays_between(a, p, st))
+                draft_n += 1
+                if r.get("deadlineDraft") and p <= date.fromisoformat(r["deadlineDraft"]):
+                    draft_on_time += 1
+        decided = [r for r in items if r["status"] in (S_APPROVED, S_DONE)]
+        bounced = sum(1 for r in items for l in (r.get("log") or []) if l.get("action") == "Dikembalikan dari review internal")
+        return {
+            "total": len(items), "selesai": len(done),
+            "avgDays": _avg(total_days), "minDays": min(total_days) if total_days else None, "maxDays": max(total_days) if total_days else None,
+            "avgDraftDays": _avg(draft_days), "draftOnTimePct": pct(draft_on_time, draft_n),
+            "onTimePct": pct(on_time, len(done)),
+            "avgRevisi": _avg([r.get("revisionRound", 0) for r in decided], 2),
+            "sekaliJadiPct": pct(sum(1 for r in decided if not r.get("revisionRound")), len(decided)),
+            "avgWaitHours": _avg(wait_hours), "internalBounce": bounced,
+        }
+
+    per_type = []
+    for ty in st["types"]:
+        items = [r for r in rows if r.get("type") == ty["name"]]
+        if items:
+            m = measure(items)
+            per_type.append({"type": ty["name"], "media": ty.get("media"), "minLeadDays": ty.get("minLeadDays"),
+                             "overSla": bool(m["avgDays"] is not None and ty.get("minLeadDays") is not None and m["avgDays"] > ty["minLeadDays"]), **m})
+    known = {ty["name"] for ty in st["types"]}
+    other = [r for r in rows if r.get("type") not in known]
+    if other:
+        per_type.append({"type": "Jenis lama / lainnya", "media": "-", "minLeadDays": None, "overSla": False, **measure(other)})
+
+    per_designer = []
+    scope = "none"
+    if u["role"] in LEAD_ROLES:
+        scope = "all"
+    elif u["role"] == "Designer":
+        scope = "self"
+    if scope != "none":
+        async for x in db.users.find({"role": {"$in": ["Designer", "Creative Lead"]}, "active": True}):
+            if scope == "self" and x["id"] != u["id"]:
+                continue
+            items = [r for r in rows if r.get("designerId") == x["id"]]
+            if not items and x["role"] != "Designer":
+                continue
+            per_designer.append({"id": x["id"], "name": x["name"], "avatar": x.get("avatar"), "specialty": x.get("specialty"),
+                                 "capacity": x.get("capacity", 5), "active": await designer_load(x["id"]), **measure(items)})
+        per_designer.sort(key=lambda p: -p["selesai"])
+    assigned = [r for r in rows if r.get("designerId")]
+    return {"from": d_from.isoformat(), "to": d_to.isoformat(), "team": measure(assigned),
+            "perType": sorted(per_type, key=lambda p: -p["total"]), "perDesigner": per_designer, "scope": scope}
 
 
 @app.get("/api/export/requests.csv")
