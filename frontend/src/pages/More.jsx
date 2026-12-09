@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'framer-motion'
 import { toast } from 'sonner'
-import { Award, BarChart3, Copy, Download, ExternalLink, LogOut, MessageCircle, Palette, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
+import { Award, BarChart3, Bell, Sparkles, Copy, Download, ExternalLink, LogOut, MessageCircle, Palette, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
 import { api, copyText, fileUrl, fmtDate, fmtDateTime, safeHref, useApp, useLoad, waReply } from '../lib.jsx'
 import { Avatar, Btn, DivisionChip, Empty, ErrorBox, Field, Mascot, Modal, PageTitle, Skeleton, spring } from '../ui.jsx'
 import { RequestCard } from './Queue.jsx'
+import { useNotify } from '../Notify.jsx'
 import { COLORS, EMOJIS } from './Login.jsx'
 
 // ============================================================ Request Saya
@@ -338,7 +339,7 @@ export function SettingsPage() {
     <div>
       <PageTitle tone="bg-brand-cream">Pengaturan</PageTitle>
       <div className="flex gap-2 flex-wrap mb-4">
-        {['Pengguna', 'Jenis & SLA', 'Hari libur', 'Data'].map((k) => (
+        {['Pengguna', 'Jenis & SLA', 'Hari libur', 'Info pembaruan', 'Data'].map((k) => (
           <button key={k} onClick={() => setTab(k)} className={`relative min-h-[44px] px-4 rounded-xl border-2 border-ink font-bold ${tab === k ? 'text-white' : 'bg-card'}`}>
             {tab === k && <motion.span layoutId="stab" className="absolute inset-0 bg-brand rounded-[10px]" />}<span className="relative">{k}</span>
           </button>
@@ -408,6 +409,8 @@ export function SettingsPage() {
         </div>
       )}
 
+      {tab === 'Info pembaruan' && <ChangelogAdmin />}
+
       {tab === 'Data' && (
         <div className="card p-4 space-y-3">
           <div><Btn onClick={exportCsv}><Download size={18} /> Unduh semua request (CSV)</Btn></div>
@@ -428,6 +431,37 @@ export function SettingsPage() {
   )
 }
 
+function ChangelogAdmin() {
+  const { data, reload } = useLoad(() => api('/changelog'))
+  const [f, setF] = useState({ title: '', items: '' })
+  const add = async () => {
+    try {
+      await api('/changelog', { method: 'POST', body: { title: f.title, items: f.items.split('\n') } })
+      setF({ title: '', items: '' }); reload(); toast.success('Info pembaruan terbit. Tampil ke semua pengguna saat mereka masuk.')
+    } catch (e) { toast.error(e.message) }
+  }
+  return (
+    <div className="space-y-4">
+      <div className="card p-4 space-y-3">
+        <p className="text-sm font-semibold text-muted">Info di sini muncul sekali ke setiap pengguna saat mereka masuk, dan bisa dibuka lagi dari Profil.</p>
+        <Field label="Judul" required><input className="input" maxLength={80} value={f.title} onChange={(e) => setF((s) => ({ ...s, title: e.target.value }))} /></Field>
+        <Field label="Poin pembaruan (satu baris satu poin)" required><textarea className="input" rows={4} value={f.items} onChange={(e) => setF((s) => ({ ...s, items: e.target.value }))} /></Field>
+        <Btn kind="primary" disabled={!f.title.trim() || !f.items.trim()} onClick={add}><Plus size={18} /> Terbitkan</Btn>
+      </div>
+      {!data ? <Skeleton /> : data.entries.map((e) => (
+        <div key={e.id} className="card !shadow-pop-sm p-3 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-muted">{fmtDate(e.date)}{e.byName ? ` · ${e.byName}` : ''}</div>
+            <div className="font-bold">{e.title}</div>
+            <ul className="list-disc pl-5 text-sm">{e.items.map((it) => <li key={it}>{it}</li>)}</ul>
+          </div>
+          <Btn onClick={async () => { try { await api(`/changelog/${e.id}`, { method: 'DELETE' }); reload() } catch (er) { toast.error(er.message) } }} aria-label={`Hapus ${e.title}`}><Trash2 size={16} /></Btn>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 // ============================================================ Profil
 function Switch({ on, onChange, label, hint }) {
   return (
@@ -441,6 +475,7 @@ function Switch({ on, onChange, label, hint }) {
 export function Profile() {
   const { user, setUser, signOut, isLead, isCreative, settings } = useApp()
   const nav = useNavigate()
+  const notify = useNotify()
   const prefs = user.prefs || {}
   const save = async (body) => {
     try { setUser(await api('/me/prefs', { method: 'PUT', body })) } catch (e) { toast.error(e.message) }
@@ -477,6 +512,8 @@ export function Profile() {
 
       <div className="flex gap-2 flex-wrap">
         {isCreative && <Btn onClick={async () => (await copyText(waReply(settings))) && toast.success('Balasan WA tersalin.')}><MessageCircle size={18} /> Salin balasan WA</Btn>}
+        <Btn onClick={() => notify?.openPanel()}><Bell size={18} /> Kabar{notify?.unread ? ` (${notify.unread})` : ''}</Btn>
+        <Btn onClick={() => notify?.showNews()}><Sparkles size={18} /> Yang baru</Btn>
         <Btn onClick={() => { signOut(); nav('/masuk') }}><LogOut size={18} /> Keluar</Btn>
       </div>
     </div>

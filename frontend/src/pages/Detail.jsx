@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { toast } from 'sonner'
 import { ArrowLeft, Check, Copy, CopyPlus, ExternalLink, Flame, Link2, PartyPopper, Pencil, Play, Send, ThumbsUp, Undo2, Upload, XCircle } from 'lucide-react'
+import { useNotify } from '../Notify.jsx'
 import { api, blip, celebrate, copyText, fileUrl, safeHref, fmtDate, fmtDateTime, uploadImage, useApp, useLoad } from '../lib.jsx'
 import { Avatar, Btn, DeadlineRing, DivisionChip, Empty, ErrorBox, Field, Lives, Mascot, Modal, Skeleton, StatusChip, UrgentFlame, spring } from '../ui.jsx'
 
@@ -109,6 +110,8 @@ export default function Detail() {
   const [rev, setRev] = useState({ text: '', link: '', open: false })
   const [fin, setFin] = useState(null)
   const celebrated = useRef(false)
+  const notify = useNotify()
+  useEffect(() => { if (notify?.unread) notify.markRead({ requestId: id }) }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!r) return

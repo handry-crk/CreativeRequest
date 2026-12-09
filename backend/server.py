@@ -3,15 +3,18 @@
 Satu service: API di /api, React build (frontend/dist) di /.
 Semua aturan bisnis ditegakkan di server.
 """
+import asyncio
 import csv
 import hashlib
 import hmac
 import io
+import json
 import logging
 import os
 import re
 import secrets
 import time
+import urllib.request
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -34,6 +37,9 @@ DEFAULT_ADMIN_PIN = os.environ.get("DEFAULT_ADMIN_PIN", "123456")
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")
 # Domain email yang boleh daftar mandiri (pisahkan dengan koma). Kosongkan untuk mengizinkan semua.
 ALLOWED_EMAIL_DOMAINS = [d.strip().lower().lstrip("@") for d in os.environ.get("ALLOWED_EMAIL_DOMAINS", "citarasakuliner.com").split(",") if d.strip()]
+# Email notifikasi (opsional). Tanpa RESEND_API_KEY, notifikasi hanya muncul di aplikasi.
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+EMAIL_FROM = os.environ.get("EMAIL_FROM", "Creative Request <onboarding@resend.dev>")
 CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 WIB = ZoneInfo("Asia/Jakarta")
@@ -479,6 +485,51 @@ async def designer_load(uid: str) -> int:
     return await db.requests.count_documents({"designerId": uid, "status": {"$in": list(ACTIVE_FOR_DESIGNER)}})
 
 
+# ---------------------------------------------------------------- notifikasi & info pembaruan
+def _send_email(to: str, subject: str, html: str):
+    req = urllib.request.Request(
+        "https://api.resend.com/emails", method="POST",
+        data=json.dumps({"from": EMAIL_FROM, "to": [to], "subject": subject, "html": html}).encode(),
+        headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
+    )
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception as e:  # email tidak boleh menggagalkan alur kerja
+        log.warning("Email ke %s gagal: %s", to, e)
+
+
+async def notify(user_id: Optional[str], kind: str, title: str, body: str, r: dict, actor: dict):
+    """Kabar untuk satu pengguna: selalu di aplikasi, plus email bila RESEND_API_KEY diisi."""
+    if not user_id or user_id == actor.get("id"):
+        return
+    await db.notifications.insert_one({
+        "id": str(uuid.uuid4()), "userId": user_id, "kind": kind, "title": title, "body": body,
+        "requestId": r.get("id"), "code": r.get("code"), "byName": actor.get("name"), "at": now_iso(), "read": False,
+    })
+    if RESEND_API_KEY:
+        target = await db.users.find_one({"id": user_id, "active": True})
+        if target and target.get("email"):
+            link = f"{PUBLIC_BASE_URL}/r/{r.get('id')}" if PUBLIC_BASE_URL else ""
+            btn = f'<p><a href="{link}" style="background:#D7191F;color:#fff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:700">Buka request</a></p>' if link else ""
+            html = (f'<div style="font-family:Arial,sans-serif;max-width:520px"><h2 style="color:#1F1A1A">{title}</h2>'
+                    f'<p style="color:#1F1A1A">{body}</p>{btn}<p style="color:#70625a;font-size:12px">CRK Creative Request</p></div>')
+            asyncio.get_running_loop().run_in_executor(None, _send_email, target["email"], f"[{r.get('code')}] {title}", html)
+
+
+CHANGELOG_SEED = [
+    {"id": "2026-11-12-audit", "date": "2026-11-12", "title": "Cek brief lebih ketat, deadline lebih terlihat",
+     "items": ["Brief hanya bisa diterima setelah 6 poin cek brief lengkap.",
+               "Brief yang belum diterima ikut ditandai bila mendekati atau lewat deadline.",
+               "Draft bisa dihapus dari Request Saya."]},
+    {"id": "2026-11-20-daftar", "date": "2026-11-20", "title": "Daftar dengan email kantor",
+     "items": ["Daftar mandiri memakai email kantor.", "Akun baru aktif setelah disetujui Admin."]},
+    {"id": "2026-12-09-notifikasi", "date": "2026-12-09", "title": "Notifikasi untuk pengaju",
+     "items": ["Ikon lonceng memberi kabar saat hasil desain siap direview.",
+               "Kabar juga muncul saat revisi selesai dikerjakan dan saat file final diserahkan.",
+               "Info pembaruan fitur seperti ini tampil setiap ada yang baru."]},
+]
+
+
 # ---------------------------------------------------------------- startup
 @app.on_event("startup")
 async def startup():
@@ -495,6 +546,9 @@ async def startup():
         await db.requests.create_index("code", unique=True, partialFilterExpression={"code": {"$type": "string"}})
     except Exception as e:  # pragma: no cover
         log.warning("Indeks unik kode tidak dibuat: %s", e)
+    for e in CHANGELOG_SEED:
+        if not await db.changelog.find_one({"id": e["id"]}):
+            await db.changelog.insert_one({**e, "createdAt": e["date"] + "T00:00:00+00:00", "seed": True})
     if await db.brandkit.count_documents({}) == 0:
         for i, it in enumerate(DEFAULT_BRAND_KIT):
             await db.brandkit.insert_one({"id": str(uuid.uuid4()), "order": i, "link": "", "meta": {}, **it})
@@ -980,6 +1034,13 @@ async def internal_review(rid: str, body: Dict[str, Any] = Body(...), u: dict = 
         r["internalReview"] = {"items": items, "by": u["name"], "byId": u["id"], "at": now_iso()}
         r["reviewerId"] = u["id"]
         set_status(r, u, S_REVIEW, "Lolos review internal, dikirim ke pengaju")
+        rnd = r.get("revisionRound", 0)
+        if rnd:
+            await notify(r.get("requesterId"), "revisi-selesai", f"Revisi ke-{rnd} selesai dikerjakan",
+                         f"Tim Creative sudah mengerjakan revisi \"{r.get('title')}\". Cek hasilnya, lalu setujui.", r, u)
+        else:
+            await notify(r.get("requesterId"), "hasil-siap", "Hasil desain siap direview",
+                         f"Tim Creative sudah menyelesaikan \"{r.get('title')}\". Cek hasilnya, lalu setujui atau minta revisi.", r, u)
     await save_request(r)
     return full(r, await get_settings())
 
@@ -1056,6 +1117,8 @@ async def finish(rid: str, body: Dict[str, Any] = Body(...), u: dict = Depends(c
         "showInGallery": bool(body.get("showInGallery", True)), "finishedAt": now_iso(),
     })
     set_status(r, u, S_DONE, "Diserahkan ke pengaju")
+    await notify(r.get("requesterId"), "selesai", "File final sudah diserahkan",
+                 f"\"{r.get('title')}\" selesai. File final dan folder Drive sudah bisa dibuka.", r, u)
     await save_request(r)
     out = full(r, st)
     out["warnings"] = warnings
@@ -1246,6 +1309,64 @@ async def export_csv(u: dict = Depends(current_user)):
     data = "﻿" + buf.getvalue()
     return StreamingResponse(iter([data]), media_type="text/csv",
                              headers={"Content-Disposition": "attachment; filename=creative-requests.csv"})
+
+
+# ---------------------------------------------------------------- notifikasi & info pembaruan (API)
+@app.get("/api/notifications")
+async def list_notifications(u: dict = Depends(current_user)):
+    items = [clean(n) async for n in db.notifications.find({"userId": u["id"]})]
+    items.sort(key=lambda n: n["at"], reverse=True)
+    return {"items": items[:40], "unread": sum(1 for n in items if not n.get("read"))}
+
+
+@app.post("/api/notifications/read")
+async def read_notifications(body: Dict[str, Any] = Body(default={}), u: dict = Depends(current_user)):
+    q: Dict[str, Any] = {"userId": u["id"]}
+    if body.get("ids"):
+        q["id"] = {"$in": [str(i) for i in body["ids"]]}
+    elif body.get("requestId"):
+        q["requestId"] = str(body["requestId"])
+    await db.notifications.update_many(q, {"$set": {"read": True}})
+    return await list_notifications(u)
+
+
+@app.get("/api/changelog")
+async def changelog(u: dict = Depends(current_user)):
+    entries = [clean(e) async for e in db.changelog.find({})]
+    entries.sort(key=lambda e: (e["date"], e.get("createdAt", "")), reverse=True)
+    seen = set(u.get("changelogSeen") or [])
+    if "changelogSeen" not in u:  # pengguna yang belum pernah melihat: cukup tampilkan yang terbaru
+        unseen = [e["id"] for e in entries[:1]]
+    else:
+        unseen = [e["id"] for e in entries if e["id"] not in seen]
+    return {"entries": entries, "unseen": unseen}
+
+
+@app.post("/api/changelog/seen")
+async def changelog_seen(u: dict = Depends(current_user)):
+    ids = [e["id"] async for e in db.changelog.find({})]
+    await db.users.update_one({"id": u["id"]}, {"$set": {"changelogSeen": ids}})
+    return {"ok": True}
+
+
+@app.post("/api/changelog")
+async def changelog_add(body: Dict[str, Any] = Body(...), u: dict = Depends(current_user)):
+    require_roles(u, LEAD_ROLES, "Info pembaruan ditulis oleh Admin atau Creative Lead.")
+    title = (body.get("title") or "").strip()
+    items = [str(i).strip() for i in (body.get("items") or []) if str(i).strip()]
+    if not title or not items:
+        err(400, "Isi judul dan minimal satu poin pembaruan.")
+    e = {"id": str(uuid.uuid4()), "date": today_wib().isoformat(), "title": title[:80], "items": [i[:200] for i in items[:8]],
+         "createdAt": now_iso(), "byName": u["name"]}
+    await db.changelog.insert_one(dict(e))
+    return e
+
+
+@app.delete("/api/changelog/{eid}")
+async def changelog_delete(eid: str, u: dict = Depends(current_user)):
+    require_roles(u, LEAD_ROLES, "Info pembaruan dihapus oleh Admin atau Creative Lead.")
+    await db.changelog.delete_one({"id": eid})
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- brand kit

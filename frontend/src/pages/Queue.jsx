@@ -9,7 +9,6 @@ import { Avatar, DeadlineRing, DivisionChip, Empty, Lives, PageTitle, Skeleton, 
 export function RequestCard({ c, onClick, highlight, dragging, shake }) {
   return (
     <motion.div
-      layout="position" layoutId={dragging ? undefined : `card-${c.id}`}
       initial={{ opacity: 0, y: 12 }}
       animate={shake ? { x: [0, -10, 10, -6, 6, 0], opacity: 1, y: 0 } : { opacity: 1, y: 0, x: 0 }}
       transition={spring}

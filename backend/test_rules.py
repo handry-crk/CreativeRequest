@@ -201,6 +201,15 @@ check("Checklist kurang 1 ditolak", res[0] == 400, res)
 s, r = call("POST", f"/api/requests/{rid}/internal-review", {"items": ITEMS}, agoy)
 check("-> Review Requester", r.get("status") == "Review Requester", r)
 
+print("Notifikasi")
+s, n = call("GET", "/api/notifications", None, tari)
+check("Pengaju dapat kabar: hasil siap direview", n["unread"] == 1 and n["items"][0]["kind"] == "hasil-siap" and n["items"][0]["requestId"] == rid, n)
+check("Desainer dan divisi lain tidak dapat kabar itu", call("GET", "/api/notifications", None, dina)[1]["unread"] == 0 and call("GET", "/api/notifications", None, lia)[1]["unread"] == 0)
+check("Notifikasi tanpa login ditolak", call("GET", "/api/notifications")[0] == 401)
+s, n = call("POST", "/api/notifications/read", {"ids": [n["items"][0]["id"]]}, tari)
+check("Tandai sudah dibaca", n["unread"] == 0, n)
+check("Tidak bisa menandai milik orang lain", call("POST", "/api/notifications/read", {"ids": [n["items"][0]["id"]]}, lia)[1]["unread"] == 0 and call("GET", "/api/notifications", None, tari)[1]["items"][0]["read"] is True)
+
 print("Revisi")
 res = call("POST", f"/api/requests/{rid}/request-revision", {"text": ""}, tari)
 check("Revisi tanpa catatan ditolak", res[0] == 400, res)
@@ -211,6 +220,9 @@ for rnd in (1, 2):
     check(f"Revisi ronde {rnd}", r.get("status") == "Revisi" and r["revisionRound"] == rnd, r)
     call("POST", f"/api/requests/{rid}/to-internal-review", {"previewUrl": f"https://contoh.id/v{rnd + 1}.png"}, dina)
     call("POST", f"/api/requests/{rid}/internal-review", {"items": ITEMS}, agoy)
+s, n = call("GET", "/api/notifications", None, tari)
+kinds = [x["kind"] for x in n["items"]]
+check("Pengaju dapat kabar tiap revisi selesai dikerjakan (2 kali)", kinds.count("revisi-selesai") == 2 and n["unread"] == 2 and "Revisi ke-2" in n["items"][0]["title"], kinds)
 res = call("POST", f"/api/requests/{rid}/request-revision", {"text": "Revisi 3"}, tari)
 check("Revisi ke-3 ditolak", res[0] == 400 and "Nyawa revisi habis" in msg(res), res)
 
@@ -227,6 +239,23 @@ res = call("POST", f"/api/requests/{rid}/finish", {"driveFolderLink": "https://d
 check("Tanpa thumbnail ditolak", res[0] == 400, res)
 s, r = call("POST", f"/api/requests/{rid}/finish", {"driveFolderLink": "https://drive", "thumbnailUrl": "https://contoh.id/t.png", "outputs": [{"fileLink": "https://f", "fileName": "asal.png"}]}, dina)
 check("Selesai; nama tidak sesuai pola hanya peringatan", r.get("status") == "Selesai" and len(r["warnings"]) == 1, r)
+
+s, n = call("GET", "/api/notifications", None, tari)
+check("Pengaju dapat kabar file final diserahkan", n["items"][0]["kind"] == "selesai", n["items"][:1])
+s, n = call("POST", "/api/notifications/read", {}, tari)
+check("Tandai semua dibaca", n["unread"] == 0)
+
+print("Info pembaruan")
+s, c = call("GET", "/api/changelog", None, tari)
+check("Pengguna baru melihat 1 info pembaruan terbaru", len(c["unseen"]) == 1 and c["unseen"][0] == c["entries"][0]["id"] and len(c["entries"]) >= 3, c["unseen"])
+call("POST", "/api/changelog/seen", None, tari)
+check("Setelah ditutup tidak muncul lagi", call("GET", "/api/changelog", None, tari)[1]["unseen"] == [])
+check("Requester tidak bisa menulis info pembaruan", call("POST", "/api/changelog", {"title": "x", "items": ["y"]}, tari)[0] == 403)
+check("Info pembaruan tanpa poin ditolak", call("POST", "/api/changelog", {"title": "x", "items": []}, agoy)[0] == 400)
+s, e = call("POST", "/api/changelog", {"title": "Fitur uji", "items": ["Poin satu"]}, agoy)
+check("Info baru dari Lead muncul sebagai belum dilihat", call("GET", "/api/changelog", None, tari)[1]["unseen"] == [e["id"]])
+call("DELETE", f"/api/changelog/{e['id']}", None, agoy)
+check("Info pembaruan tanpa login ditolak", call("GET", "/api/changelog")[0] == 401)
 
 print("Galeri & dashboard")
 g = call("GET", "/api/gallery")[1]

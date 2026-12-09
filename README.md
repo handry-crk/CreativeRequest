@@ -32,6 +32,11 @@ hPanel -> Domains -> DNS Zone -> tambah CNAME `request` ke alamat yang diberi Ra
 2. Minta Creative Lead, desainer, dan Manager mendaftar, lalu atur role mereka di Pengaturan -> Pengguna.
 3. Cek angka SLA (Pengaturan -> Jenis & SLA) dan isi tautan di Brand Kit.
 
+## Notifikasi & info pembaruan
+- Pengaju mendapat kabar di ikon lonceng saat hasil siap direview, revisi selesai dikerjakan, dan file final diserahkan.
+- Email ikut terkirim bila `RESEND_API_KEY`, `EMAIL_FROM` (domain terverifikasi di Resend), dan `PUBLIC_BASE_URL` diisi.
+- Info pembaruan fitur tampil sekali saat pengguna masuk; Admin/Creative Lead menulisnya di Pengaturan -> Info pembaruan.
+
 ## Belum termasuk di putaran ini
-Lencana & Papan Apresiasi, Timeline Divisi, Mode TV, email/WhatsApp, job terjadwal (auto-approve, backup),
+Lencana & Papan Apresiasi, Timeline Divisi, Mode TV, WhatsApp, job terjadwal (auto-approve, backup),
 WebSocket (papan memakai polling 8 detik), unggah maskot.

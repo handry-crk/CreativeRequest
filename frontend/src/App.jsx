@@ -6,6 +6,7 @@ import { BarChart3, Images, LayoutGrid, ListChecks, LogIn, MessageCircle, Palett
 import { api, copyText, useApp, useLoad, waReply } from './lib.jsx'
 import { Avatar, Btn, Empty, Mascot, Skeleton, spring } from './ui.jsx'
 import Login from './pages/Login.jsx'
+import { BellButton, NotifyProvider } from './Notify.jsx'
 import Queue from './pages/Queue.jsx'
 
 const Wizard = lazy(() => import('./pages/Wizard.jsx'))
@@ -41,10 +42,13 @@ function Shell({ children }) {
     <div className="md:flex min-h-dvh">
       {/* sidebar desktop */}
       <aside className="hidden md:flex flex-col w-60 shrink-0 bg-brand text-white border-r-2 border-ink sticky top-0 h-dvh">
-        <Link to="/" className="px-5 pt-6 pb-4 block">
-          <div className="title-xl text-3xl">Creative<br />Request</div>
-          <div className="text-xs font-bold mt-1 opacity-90">CRK Group · Cimol Bojot AA</div>
-        </Link>
+        <div className="flex items-start justify-between pr-3">
+          <Link to="/" className="px-5 pt-6 pb-4 block">
+            <div className="title-xl text-3xl">Creative<br />Request</div>
+            <div className="text-xs font-bold mt-1 opacity-90">CRK Group · Cimol Bojot AA</div>
+          </Link>
+          <BellButton className="mt-5 hover:bg-white/15" />
+        </div>
         <div className="checker h-2 border-y-2 border-ink" />
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {items.map((n) => (
@@ -84,7 +88,7 @@ function Shell({ children }) {
       {/* header mobile */}
       <header className="md:hidden sticky top-0 z-30 bg-brand text-white border-b-2 border-ink flex items-center justify-between px-4 h-14">
         <Link to="/" className="title-xl text-xl">Creative Request</Link>
-        {user ? <Link to="/profil" aria-label="Profil"><Avatar user={user} size={34} /></Link> : <Link to="/masuk" className="font-bold text-sm underline">Masuk</Link>}
+        {user ? <div className="flex items-center gap-1"><BellButton /><Link to="/profil" aria-label="Profil"><Avatar user={user} size={34} /></Link></div> : <Link to="/masuk" className="font-bold text-sm underline">Masuk</Link>}
       </header>
 
       <main className="flex-1 min-w-0 px-3 md:px-8 pt-4 md:pt-8 pb-28 md:pb-12 max-w-[1500px]">
@@ -166,7 +170,7 @@ export default function App() {
           <Route path="*" element={<Login />} />
         </Routes>
       ) : (
-        <Shell>
+        <NotifyProvider><Shell>
           <AnimatePresence mode="wait" initial={false}>
             <Routes location={loc} key={loc.pathname}>
               <Route path="/" element={<Page><Queue /></Page>} />
@@ -182,7 +186,7 @@ export default function App() {
               <Route path="*" element={<Page><NotFound /></Page>} />
             </Routes>
           </AnimatePresence>
-        </Shell>
+        </Shell></NotifyProvider>
       )}
     </MotionConfig>
   )
