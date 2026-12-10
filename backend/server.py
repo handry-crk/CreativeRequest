@@ -1810,6 +1810,125 @@ async def seed_demo(u: dict = Depends(current_user)):
     return {"ok": True, "users": len(people), "requests": len(samples), "pin": "123456"}
 
 
+# ---------------------------------------------------------------- Report Direksi
+# Bahan meeting direksi per bulan + API bentuk standar untuk report.crkgroup.app. Tidak ada rumus baru: semua angka dari
+# dashboard() (endpoint /api/dashboard) dan flags() yang dipakai halaman Dashboard dan Antrean.
+REPORT_HUB_API_KEY = os.environ.get("REPORT_HUB_API_KEY", "")
+DIREKSI_NOTE_FIELDS = ("highlights", "issues", "decisions")
+
+
+def _dk_month(m: Optional[str]) -> str:
+    m = m or today_wib().strftime("%Y-%m")
+    try:
+        y, mo = m.split("-")
+        if len(m) != 7 or not (2020 <= int(y) <= 2100 and 1 <= int(mo) <= 12):
+            raise ValueError
+    except ValueError:
+        err(422, "Format bulan harus YYYY-MM.")
+    return m
+
+
+def _dk_range(m: str):
+    y, mo = int(m[:4]), int(m[5:])
+    first = date(y, mo, 1)
+    return first, date(y + (mo == 12), mo % 12 + 1, 1) - timedelta(days=1)
+
+
+async def direksi_build(month: str, u: dict) -> dict:
+    st = await get_settings()
+    t = today_wib()
+    is_current = month == t.strftime("%Y-%m")
+    first, last = _dk_range(month)
+    to = min(last, t) if is_current else last
+    pfirst, plast = _dk_range((first - timedelta(days=1)).strftime("%Y-%m"))
+    cur = await dashboard(first.isoformat(), to.isoformat(), None, u)
+    prev = await dashboard(pfirst.isoformat(), plast.isoformat(), None, u)
+    k, pk = cur["totals"], prev["totals"]
+    # posisi saat ini (semua request, tidak hanya yang masuk bulan ini): aktif dan lewat deadline
+    open_now = overdue_now = waiting_requester = None
+    overdue_rows = []
+    if is_current:
+        open_now = overdue_now = waiting_requester = 0
+        async for r in db.requests.find({"status": {"$nin": [S_DRAFT, *CLOSED]}}):
+            clean(r)
+            open_now += 1
+            waiting_requester += 1 if r["status"] in (S_REVIEW, S_INCOMPLETE) else 0
+            if flags(r, st)["overdue"]:
+                overdue_now += 1
+                overdue_rows.append({"code": r.get("code"), "title": r.get("title"), "division": r.get("division"), "status": r["status"],
+                                     "deadline": r.get("deadlineFinal") or r.get("neededDate")})
+
+    def M(key, label, unit, better, value, prv, agg="avg", partial=False, note=None):
+        return {"key": key, "label": label, "unit": unit, "agg": agg, "better": better, "value": value, "prev": prv,
+                "target": None, "partial": bool(partial and is_current), "note": note}
+
+    metrics = [
+        M("total", "Request masuk", "request", "none", k["total"], pk["total"], "sum", True),
+        M("selesai", "Request selesai", "request", "up", k["selesai"], pk["selesai"], "sum", True, "Dari request yang masuk di periode ini"),
+        M("onTimePct", "Selesai tepat waktu", "%", "up", k["onTimePct"], pk["onTimePct"]),
+        M("avgDays", "Rata-rata lama pengerjaan", "hari kerja", "down", k["avgDays"], pk["avgDays"], note="Dari brief diterima sampai selesai"),
+        M("avgRevisi", "Rata-rata putaran revisi", "putaran", "down", k["avgRevisi"], pk["avgRevisi"]),
+        M("urgentPct", "Request urgent", "%", "down", k["urgentPct"], pk["urgentPct"]),
+        M("returnedPct", "Brief dikembalikan", "%", "down", k["returnedPct"], pk["returnedPct"]),
+        M("openNow", "Request masih berjalan", "request", "none", open_now, None, "last"),
+        M("overdueNow", "Lewat deadline", "request", "down", overdue_now, None, "last"),
+        M("waitingRequester", "Menunggu pengaju", "request", "down", waiting_requester, None, "last", note="Review pengaju atau brief perlu dilengkapi"),
+    ]
+    att = []
+    for r in sorted(overdue_rows, key=lambda x: x["deadline"] or "")[:15]:
+        att.append({"level": "bad", "title": f"{r['code'] or ''} {r['title'] or ''}".strip(),
+                    "detail": f"{r['division']}: lewat deadline {r['deadline']}, status {r['status']}."})
+    if k["onTimePct"] is not None and k["onTimePct"] < 80:
+        att.append({"level": "warn", "title": f"Tepat waktu {k['onTimePct']}%", "detail": f"Di bawah 80% dari {k['selesai']} request yang selesai."})
+    if k["urgentPct"] is not None and k["urgentPct"] > 20:
+        att.append({"level": "warn", "title": f"Request urgent {k['urgentPct']}%", "detail": "Lebih dari 20% request masuk berstatus urgent; cek divisi pengaju di slide Per Divisi."})
+    if k["returnedPct"] is not None and k["returnedPct"] > 30:
+        att.append({"level": "warn", "title": f"Brief dikembalikan {k['returnedPct']}%", "detail": "Lebih dari 30% brief belum lengkap saat diajukan."})
+    for x in cur["perDesigner"]:
+        if x["capacity"] and x["active"] > x["capacity"]:
+            att.append({"level": "warn", "title": f"{x['name']} di atas kapasitas", "detail": f"{x['active']} request aktif, kapasitas {x['capacity']}."})
+    n = await db.direksi_notes.find_one({"month": month}) or {}
+    return {"app": "creative", "month": month, "prevMonth": pfirst.strftime("%Y-%m"), "isCurrent": is_current, "today": t.isoformat(),
+            "period": {"from": first.isoformat(), "to": to.isoformat(), "running": is_current},
+            "prev": {"from": pfirst.isoformat(), "to": plast.isoformat()},
+            "metrics": metrics, "attention": att, "overdueCount": len(overdue_rows),
+            "perDivision": [{x: d.get(x) for x in ("division", "total", "selesai", "onTimePct", "avgDays", "avgRevisi", "urgentPct", "returnedPct")} for d in cur["perDivision"]],
+            "perType": cur["perType"], "perDesigner": cur["perDesigner"], "weekly": cur["weekly"],
+            "notes": {**{f: n.get(f, "") for f in DIREKSI_NOTE_FIELDS}, "updatedAt": n.get("updatedAt"), "updatedBy": n.get("updatedBy")}}
+
+
+@app.get("/api/direksi/report")
+async def direksi_report(month: Optional[str] = None, u: dict = Depends(current_user)):
+    require_roles(u, LEAD_ROLES, "Report Direksi hanya untuk Creative Lead dan Admin.")
+    return {**await direksi_build(_dk_month(month), u), "canEdit": True}
+
+
+@app.put("/api/direksi/notes")
+async def direksi_notes(body: Dict[str, Any] = Body(...), month: Optional[str] = None, u: dict = Depends(current_user)):
+    require_roles(u, LEAD_ROLES, "Report Direksi hanya untuk Creative Lead dan Admin.")
+    month = _dk_month(month)
+    old = await db.direksi_notes.find_one({"month": month}) or {}
+    data = {}
+    for f in DIREKSI_NOTE_FIELDS:
+        v = body.get(f, old.get(f, ""))
+        if not isinstance(v, str) or len(v) > 4000:
+            err(422, "Catatan maksimal 4.000 karakter per kolom.")
+        data[f] = v.strip()
+    meta = {"updatedAt": now_iso(), "updatedBy": u["name"]}
+    await db.direksi_notes.update_one({"month": month}, {"$set": {"month": month, **data, **meta}}, upsert=True)
+    return {**data, **meta}
+
+
+@app.get("/api/public-metrics/direksi")
+async def public_direksi(month: Optional[str] = None, to: Optional[str] = None, x_api_key: Optional[str] = Header(None)):
+    """Bentuk standar semua app crkgroup.app. Kunci: env REPORT_HUB_API_KEY (tanpa kunci, endpoint tertutup)."""
+    if not REPORT_HUB_API_KEY or not x_api_key or not hmac.compare_digest(x_api_key, REPORT_HUB_API_KEY):
+        err(401, "API key tidak valid.")
+    r = await direksi_build(_dk_month(month or (to or "")[:7] or None), {"id": "report-hub", "name": "Report Hub", "role": "Admin"})
+    return {"app": "creative", "granularity": "month", "period": r["period"], "prev": r["prev"], "metrics": r["metrics"],
+            "attention": r["attention"], "notes": r["notes"], "asOf": now_iso()}
+
+
 # ---------------------------------------------------------------- frontend (React build)
 if DIST.exists():
     @app.get("/{path:path}")

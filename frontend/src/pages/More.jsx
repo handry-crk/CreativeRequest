@@ -524,6 +524,7 @@ export function Profile() {
       <div className="grid sm:grid-cols-2 gap-2 mb-4 md:hidden">
         <Link to="/dashboard" className="btn"><BarChart3 size={18} /> Dashboard</Link>
         <Link to="/brand-kit" className="btn"><Palette size={18} /> Brand Kit</Link>
+        {isLead && <Link to="/direksi" className="btn"><BarChart3 size={18} /> Report Direksi</Link>}
         {isLead && <Link to="/pengaturan" className="btn"><Settings size={18} /> Pengaturan</Link>}
       </div>
 

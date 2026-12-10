@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { Toaster, toast } from 'sonner'
-import { BarChart3, Images, LayoutGrid, ListChecks, LogIn, MessageCircle, Palette, Plus, Settings, UserRound } from 'lucide-react'
+import { BarChart3, Images, LayoutGrid, ListChecks, LogIn, MessageCircle, Palette, Plus, Presentation, Settings, UserRound } from 'lucide-react'
 import { api, copyText, useApp, useLoad, waReply } from './lib.jsx'
 import { Avatar, Btn, Empty, Mascot, Skeleton, spring } from './ui.jsx'
 import Login from './pages/Login.jsx'
@@ -12,6 +12,7 @@ import Queue from './pages/Queue.jsx'
 const Wizard = lazy(() => import('./pages/Wizard.jsx'))
 const Detail = lazy(() => import('./pages/Detail.jsx'))
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'))
+const Direksi = lazy(() => import('./pages/Direksi.jsx'))
 const lazyNamed = (name) => lazy(() => import('./pages/More.jsx').then((m) => ({ default: m[name] })))
 const MyRequests = lazyNamed('MyRequests')
 const Gallery = lazyNamed('Gallery')
@@ -24,6 +25,7 @@ const NAV = [
   { to: '/saya', label: 'Request Saya', icon: ListChecks, auth: true },
   { to: '/galeri', label: 'Galeri', icon: Images },
   { to: '/dashboard', label: 'Dashboard', icon: BarChart3, auth: true },
+  { to: '/direksi', label: 'Report Direksi', icon: Presentation, lead: true },
   { to: '/brand-kit', label: 'Brand Kit', icon: Palette },
   { to: '/pengaturan', label: 'Pengaturan', icon: Settings, lead: true },
 ]
@@ -180,6 +182,7 @@ export default function App() {
               <Route path="/r/:id" element={<NeedAuth><Page><Detail /></Page></NeedAuth>} />
               <Route path="/galeri" element={<Page><Gallery /></Page>} />
               <Route path="/dashboard" element={<NeedAuth><Page><Dashboard /></Page></NeedAuth>} />
+              <Route path="/direksi" element={<NeedAuth lead><Page><Direksi /></Page></NeedAuth>} />
               <Route path="/brand-kit" element={<Page><BrandKit /></Page>} />
               <Route path="/pengaturan" element={<NeedAuth lead><Page><SettingsPage /></Page></NeedAuth>} />
               <Route path="/profil" element={<NeedAuth><Page><Profile /></Page></NeedAuth>} />

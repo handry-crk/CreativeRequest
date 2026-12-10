@@ -47,3 +47,12 @@ hPanel -> Domains -> DNS Zone -> tambah CNAME `request` ke alamat yang diberi Ra
 ## Belum termasuk di putaran ini
 Lencana & Papan Apresiasi, Timeline Divisi, Mode TV, WhatsApp, job terjadwal (auto-approve, backup),
 WebSocket (papan memakai polling 8 detik), unggah maskot.
+
+## Report Direksi (menu standar crkgroup.app)
+
+Menu **Report Direksi** (`/direksi`, hanya Creative Lead dan Admin) menyajikan bahan meeting direksi per bulan dalam 6 slide: Ringkasan Periode, Request Masuk vs Selesai per Minggu, Per Divisi Pengaju, Jenis Request & Beban Tim, Perlu Perhatian, Catatan & Keputusan Meeting. Bisa dicetak ke PDF (A4 landscape, satu slide per halaman).
+
+- Tidak ada rumus baru: angka periode dari fungsi `dashboard()` (endpoint `/api/dashboard`), status lewat deadline dari `flags()`.
+- Bulan berjalan tidak dibandingkan dalam persen dengan bulan sebelumnya untuk angka akumulatif.
+- Catatan meeting tersimpan per bulan di koleksi `direksi_notes`.
+- API: `GET /api/direksi/report?month=`, `PUT /api/direksi/notes?month=`, `GET /api/public-metrics/direksi?month=` (header `X-API-Key` = env `REPORT_HUB_API_KEY`; tanpa env ini endpoint tertutup). Bentuk standar untuk report.crkgroup.app.

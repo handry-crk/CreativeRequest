@@ -337,6 +337,46 @@ check("Performa tanpa login ditolak", call("GET", "/api/performance")[0] == 401)
 far = (date.today() + timedelta(days=400)).isoformat()
 check("Periode tanpa data tidak error", call("GET", f"/api/performance?frm={far}&to={far}", None, agoy)[1]["perType"] == [])
 
+print("Report Direksi")
+import os
+month = date.today().strftime("%Y-%m")
+check("Tanpa login ditolak", call("GET", "/api/direksi/report")[0] == 401)
+check("Bulan salah format ditolak", call("GET", "/api/direksi/report?month=2026-13", None, agoy)[0] == 422)
+res = call("GET", "/api/direksi/report", None, agoy)
+check("Creative Lead bisa membuka", res[0] == 200, res)
+dk = res[1]
+mm = {x["key"]: x for x in dk["metrics"]}
+base = call("GET", f"/api/dashboard?frm={dk['period']['from']}&to={dk['period']['to']}", None, agoy)[1]["totals"]
+check("Angka sama dengan Dashboard", all(mm[k2]["value"] == base[k2] for k2 in ("total", "selesai", "onTimePct", "avgDays", "avgRevisi", "urgentPct", "returnedPct")), (mm, base))
+check("Bulan berjalan ditandai", dk["isCurrent"] and mm["total"]["partial"] is True and mm["onTimePct"]["partial"] is False and mm["openNow"]["value"] is not None)
+check("Butir perhatian berbentuk standar", all(a["level"] in ("bad", "warn") and a["title"] and a["detail"] for a in dk["attention"]))
+old = call("GET", "/api/direksi/report?month=2025-01", None, agoy)[1]
+check("Bulan lama: posisi saat ini kosong", not old["isCurrent"] and {x["key"]: x for x in old["metrics"]}["openNow"]["value"] is None and old["attention"] == [])
+check("Catatan terlalu panjang ditolak", call("PUT", f"/api/direksi/notes?month={month}", {"issues": "y" * 4001}, agoy)[0] == 422)
+res = call("PUT", f"/api/direksi/notes?month={month}", {"highlights": " Tepat waktu naik ", "decisions": "Tambah 1 designer"}, agoy)
+check("Catatan tersimpan", res[0] == 200 and res[1]["highlights"] == "Tepat waktu naik" and res[1]["updatedBy"], res)
+res = call("PUT", f"/api/direksi/notes?month={month}", {"issues": "Brief sering kurang"}, agoy)
+check("Kolom yang tidak dikirim tidak terhapus", res[1]["decisions"] == "Tambah 1 designer" and res[1]["issues"] == "Brief sering kurang", res)
+
+
+def call_key(path, key=None):
+    req = urllib.request.Request(BASE + path)
+    if key:
+        req.add_header("X-API-Key", key)
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read() or "null")
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+check("API standar tanpa kunci ditolak", call_key("/api/public-metrics/direksi")[0] == 401)
+check("API standar kunci salah ditolak", call_key("/api/public-metrics/direksi", "salah")[0] == 401)
+if os.environ.get("REPORT_HUB_API_KEY"):
+    res = call_key("/api/public-metrics/direksi?to=" + date.today().isoformat(), os.environ["REPORT_HUB_API_KEY"])
+    check("API standar terbuka dengan kunci", res[0] == 200 and res[1]["app"] == "creative" and res[1]["granularity"] == "month"
+          and [x["value"] for x in res[1]["metrics"]] == [x["value"] for x in dk["metrics"]] and res[1]["notes"]["issues"] == "Brief sering kurang", res)
+
 print("Login")
 for i in range(4):
     call("POST", "/api/auth/login", {"userId": lia_id, "pin": "000000"})
