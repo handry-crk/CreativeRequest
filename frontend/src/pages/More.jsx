@@ -24,6 +24,9 @@ export function MyRequests() {
   const { user } = useApp()
   const nav = useNavigate()
   const { data, reload } = useLoad(() => api('/requests?mine=true'))
+  const canApprove = ['Manager Divisi', 'Creative Lead', 'Admin'].includes(user.role)
+  const { data: approvals } = useLoad(() => (canApprove ? api('/approvals') : Promise.resolve([])), [canApprove])
+  const pendingApprovals = approvals || []
   const delDraft = async (r) => {
     try { await api(`/requests/${r.id}`, { method: 'DELETE' }); toast('Draft dihapus.'); reload() } catch (e) { toast.error(e.message) }
   }
@@ -38,10 +41,24 @@ export function MyRequests() {
   const rest = data.filter((r) => !action(r))
   return (
     <div>
-      <PageTitle tone="bg-brand-cream" sub={todo.length ? `${todo.length} hal menunggu kamu.` : 'Tidak ada yang menunggu kamu saat ini.'}>Request Saya</PageTitle>
-      {data.length === 0 ? (
+      <PageTitle tone="bg-brand-cream" sub={todo.length + pendingApprovals.length ? `${todo.length + pendingApprovals.length} hal menunggu kamu.` : 'Tidak ada yang menunggu kamu saat ini.'}>Request Saya</PageTitle>
+      {pendingApprovals.length > 0 && (
+        <section className="mb-6">
+          <h2 className="font-display font-extrabold text-xl mb-1">Menunggu persetujuan kamu</h2>
+          <p className="text-sm font-semibold text-muted mb-2">{user.role === 'Admin' ? 'Sebagai Admin, kamu bisa menyetujui sisi Manager untuk semua divisi.' : 'Request urgent yang butuh persetujuan kamu sebelum masuk cek brief.'}</p>
+          <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
+            {pendingApprovals.map((a) => (
+              <div key={a.id} className="relative">
+                <RequestCard c={a} onClick={() => nav(`/r/${a.id}`)} />
+                <span className="sticker bg-brand text-white absolute -top-2 -right-1 pointer-events-none rotate-3">Setujui {a.sides.includes('manager') ? 'sebagai Manager' : 'sebagai Creative Lead'}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {data.length === 0 && pendingApprovals.length === 0 ? (
         <Empty title="Belum ada request. Yuk racik brief pertama!"><Link to="/ajukan" className="btn-primary"><Plus size={18} /> Ajukan request</Link></Empty>
-      ) : (
+      ) : data.length === 0 ? null : (
         <>
           {todo.length > 0 && (
             <>

@@ -151,6 +151,25 @@ check("Manager setuju, masih menunggu Lead", u.get("status") == "Menunggu Perset
 s, u = call("POST", f"/api/requests/{uid}/approve-urgent", {}, agoy)
 check("Lead setuju -> Diajukan", u.get("status") == "Diajukan" and u["isUrgent"], u)
 
+print("Admin sebagai Manager")
+pur, pur_id = reg("Rudi T", "Purchasing")
+s, x = call("POST", "/api/requests", {**BRIEF, "title": "Urgent Admin", "neededDate": workday_plus(1), "urgentReason": "Mitra mendadak"}, pur)
+s, x = call("POST", f"/api/requests/{x['id']}/submit", None, pur)
+check("Request urgent Purchasing (tanpa Manager Purchasing) menunggu persetujuan", x.get("status") == "Menunggu Persetujuan Urgent", x.get("status"))
+an = call("GET", "/api/notifications", None, admin)[1]
+check("Admin dapat kabar persetujuan urgent", any(n["kind"] == "urgent" and n["requestId"] == x["id"] for n in an["items"]), [n["kind"] for n in an["items"]])
+ap_list = call("GET", "/api/approvals", None, admin)[1]
+check("Daftar persetujuan Admin memuat request itu (sisi Manager dan Lead)", any(a["id"] == x["id"] and a["sides"] == ["manager", "lead"] for a in ap_list), ap_list)
+check("Requester tidak punya daftar persetujuan", call("GET", "/api/approvals", None, tari)[1] == [])
+check("Manager divisi lain tidak bisa menyetujui", call("POST", f"/api/requests/{x['id']}/approve-urgent", {}, budi)[0] == 403)
+s, y = call("POST", f"/api/requests/{x['id']}/approve-urgent", {}, admin)
+check("Admin satu klik = persetujuan sisi Manager", y["urgentApproval"].get("managerRole") == "Admin" and not y["urgentApproval"].get("leadAt") and y["status"] == "Menunggu Persetujuan Urgent", y.get("urgentApproval"))
+check("Admin tidak bisa menyetujui sisi Manager dua kali", call("POST", f"/api/requests/{x['id']}/approve-urgent", {"as": "manager"}, admin)[0] == 400)
+s, y = call("POST", f"/api/requests/{x['id']}/approve-urgent", {}, agoy)
+check("Lalu Creative Lead setuju -> Diajukan", y.get("status") == "Diajukan", y.get("status"))
+check("Daftar persetujuan kosong setelah lengkap", not any(a["id"] == x["id"] for a in call("GET", "/api/approvals", None, admin)[1]))
+call("POST", f"/api/requests/{x['id']}/cancel", {}, agoy)
+
 print("Cek brief")
 res = call("POST", f"/api/requests/{rid}/check-brief", {"decision": "kembalikan", "note": "kurang"}, agoy)
 check("Kembalikan tanpa centang ditolak", res[0] == 400, res)

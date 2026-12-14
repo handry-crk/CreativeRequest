@@ -195,14 +195,14 @@ export default function Detail() {
             <Section title="Persetujuan request urgent">
               <p className="text-sm font-semibold flex items-start gap-2"><Flame size={18} className="text-brand shrink-0 flicker" fill="#D7191F" /> Alasan: {r.urgentReason}</p>
               <div className="grid sm:grid-cols-2 gap-2 mt-3 text-sm font-bold">
-                <div className={`rounded-xl border-2 border-ink p-3 ${ap.managerAt ? 'bg-[#C9F0D6] text-brand-char' : ''}`}>Manager divisi: {ap.managerAt ? `disetujui ${ap.managerName}` : 'menunggu'}</div>
-                <div className={`rounded-xl border-2 border-ink p-3 ${ap.leadAt ? 'bg-[#C9F0D6] text-brand-char' : ''}`}>Creative Lead: {ap.leadAt ? `disetujui ${ap.leadName}` : 'menunggu'}</div>
+                <div className={`rounded-xl border-2 border-ink p-3 ${ap.managerAt ? 'bg-[#C9F0D6] text-brand-char' : ''}`}>Manager divisi (atau Admin): {ap.managerAt ? `disetujui ${ap.managerName}${ap.managerRole === 'Admin' ? ' sebagai Admin' : ''}` : 'menunggu'}</div>
+                <div className={`rounded-xl border-2 border-ink p-3 ${ap.leadAt ? 'bg-[#C9F0D6] text-brand-char' : ''}`}>Creative Lead: {ap.leadAt ? `disetujui ${ap.leadName}${ap.leadRole === 'Admin' ? ' sebagai Admin' : ''}` : 'menunggu'}</div>
               </div>
               <div className="flex gap-2 flex-wrap mt-3">
                 {user.role === 'Manager Divisi' && user.division === r.division && !ap.managerAt && <Btn kind="primary" disabled={busy} onClick={() => act('approve-urgent')}>Setujui sebagai Manager</Btn>}
                 {user.role === 'Creative Lead' && !ap.leadAt && <Btn kind="primary" disabled={busy} onClick={() => act('approve-urgent')}>Setujui sebagai Creative Lead</Btn>}
-                {user.role === 'Admin' && !ap.managerAt && <Btn disabled={busy} onClick={() => act('approve-urgent', { as: 'manager' })}>Setujui (sebagai Manager)</Btn>}
-                {user.role === 'Admin' && !ap.leadAt && <Btn disabled={busy} onClick={() => act('approve-urgent', { as: 'lead' })}>Setujui (sebagai Creative Lead)</Btn>}
+                {user.role === 'Admin' && !ap.managerAt && <Btn kind="primary" disabled={busy} onClick={() => act('approve-urgent', { as: 'manager' }, (n) => toast.success(n.status === 'Diajukan' ? 'Urgent disetujui lengkap. Lanjut ke cek brief.' : 'Disetujui sebagai Manager. Tinggal persetujuan Creative Lead.'))}>Setujui sebagai Manager</Btn>}
+                {user.role === 'Admin' && !ap.leadAt && <Btn disabled={busy} onClick={() => act('approve-urgent', { as: 'lead' })}>Setujui sebagai Creative Lead</Btn>}
               </div>
             </Section>
           )}

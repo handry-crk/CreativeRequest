@@ -569,7 +569,20 @@ async def lead_ids() -> List[str]:
 
 
 async def manager_ids(division: str) -> List[str]:
-    return [x["id"] async for x in db.users.find({"role": "Manager Divisi", "division": division, "active": True}) if x.get("approved") is not False]
+    """Penyetuju sisi Manager: Manager divisi itu, plus Admin (Admin berfungsi sebagai Manager untuk semua divisi)."""
+    return [x["id"] async for x in db.users.find({"$or": [{"role": "Manager Divisi", "division": division}, {"role": "Admin"}], "active": True})
+            if x.get("approved") is not False]
+
+
+def can_approve_urgent(u: dict, r: dict) -> List[str]:
+    """Sisi persetujuan urgent yang masih bisa diberikan pengguna ini: 'manager' dan/atau 'lead'."""
+    ap = r.get("urgentApproval") or {}
+    sides = []
+    if not ap.get("managerAt") and (u["role"] == "Admin" or (u["role"] == "Manager Divisi" and u["division"] == r.get("division"))):
+        sides.append("manager")
+    if not ap.get("leadAt") and u["role"] in LEAD_ROLES:
+        sides.append("lead")
+    return sides
 
 
 async def notify_many(user_ids: List[str], kind: str, title: str, body: str, r: dict, actor: dict):
@@ -652,6 +665,10 @@ CHANGELOG_SEED = [
      "items": ["Batas minimal pengajuan sekarang dihitung Senin–Jumat. Sabtu tidak lagi dihitung hari kerja.",
                "Lama pengerjaan di Dashboard dihitung dalam jam kerja.",
                "Pekerjaan yang dikirim di luar jam kerja dicatat sebagai lembur."]},
+    {"id": "2026-12-14-admin-manager", "date": "2026-12-14", "title": "Admin bisa menyetujui sebagai Manager",
+     "items": ["Admin menyetujui sisi Manager untuk request urgent dari semua divisi, termasuk divisi yang belum punya Manager.",
+               "Admin ikut mendapat kabar setiap ada request urgent.",
+               "Request Saya menampilkan daftar \"Menunggu persetujuan kamu\" untuk Manager, Creative Lead, dan Admin."]},
     {"id": "2026-12-09-performa", "date": "2026-12-09", "title": "Performa tim Creative di Dashboard",
      "items": ["Rata-rata lama pengerjaan per jenis request, dibandingkan dengan batas minimal pengajuan.",
                "Creative Lead melihat performa tiap desainer; desainer melihat performanya sendiri."]},
@@ -954,6 +971,19 @@ async def list_requests(mine: bool = False, u: dict = Depends(current_user)):
     return sorted(out, key=lambda x: x["updatedAt"], reverse=True)
 
 
+@app.get("/api/approvals")
+async def approvals(u: dict = Depends(current_user)):
+    """Request urgent yang menunggu persetujuan pengguna ini (Manager divisi, Creative Lead, Admin)."""
+    st = await get_settings()
+    out = []
+    async for r in db.requests.find({"status": S_URGENT}):
+        clean(r)
+        sides = can_approve_urgent(u, r)
+        if sides:
+            out.append({**summary(r, st), "urgentReason": r.get("urgentReason"), "urgentApproval": r.get("urgentApproval") or {}, "sides": sides})
+    return sorted(out, key=lambda x: x.get("neededDate") or "")
+
+
 @app.get("/api/requests/{rid}")
 async def get_request(rid: str, u: dict = Depends(current_user)):
     r = await load_request(rid)
@@ -1039,27 +1069,18 @@ async def approve_urgent(rid: str, body: Dict[str, Any] = Body(default={}), u: d
         set_status(r, u, S_REJECTED, "Urgent ditolak", body["note"])
         await notify(r.get("requesterId"), "ditolak", "Request urgent ditolak", f"\"{r.get('title')}\". Alasan: {body['note']}", r, u)
     else:
-        did = False
-        if u["role"] == "Manager Divisi" and u["division"] == r["division"] and not ap.get("managerAt"):
-            ap.update({"managerId": u["id"], "managerName": u["name"], "managerAt": now_iso()})
-            did = True
-        elif u["role"] == "Creative Lead" and not ap.get("leadAt"):
-            ap.update({"leadId": u["id"], "leadName": u["name"], "leadAt": now_iso()})
-            did = True
-        elif u["role"] == "Admin":
-            side = body.get("as")
-            if side == "manager" and not ap.get("managerAt"):
-                ap.update({"managerId": u["id"], "managerName": u["name"], "managerAt": now_iso()})
-                did = True
-            elif side == "lead" and not ap.get("leadAt"):
-                ap.update({"leadId": u["id"], "leadName": u["name"], "leadAt": now_iso()})
-                did = True
-            else:
-                err(400, "Admin: pilih menyetujui sebagai Manager atau Creative Lead.")
-        if not did:
+        sides = can_approve_urgent(u, r)
+        if not sides:
             err(400, "Persetujuan dari sisi Anda sudah tercatat.")
+        side = body.get("as") or sides[0]  # Admin tanpa pilihan: sisi Manager lebih dulu
+        if side not in sides:
+            err(400, "Persetujuan sisi itu sudah tercatat atau bukan wewenang Anda.")
+        if side == "manager":
+            ap.update({"managerId": u["id"], "managerName": u["name"], "managerRole": u["role"], "managerAt": now_iso()})
+        else:
+            ap.update({"leadId": u["id"], "leadName": u["name"], "leadRole": u["role"], "leadAt": now_iso()})
         r["urgentApproval"] = ap
-        add_log(r, u, "Urgent disetujui")
+        add_log(r, u, "Urgent disetujui sebagai " + ("Manager" if side == "manager" else "Creative Lead"))
         if ap.get("managerAt") and ap.get("leadAt"):
             set_status(r, u, S_SUBMITTED, "Urgent disetujui lengkap")
             await notify_many(await lead_ids(), "brief-baru", "Brief urgent menunggu dicek",
