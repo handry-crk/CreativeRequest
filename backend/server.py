@@ -845,6 +845,20 @@ async def update_user(uid: str, body: Dict[str, Any] = Body(...), u: dict = Depe
         upd["division"] = body["division"]
     if "active" in body:
         upd["active"] = bool(body["active"])
+    new_name = None
+    if "name" in body:
+        if u["role"] != "Admin":
+            err(403, "Nama pengguna hanya bisa diubah oleh Admin.")
+        new_name = re.sub(r"\s+", " ", str(body["name"] or "")).strip()
+        if len(new_name) < 2 or len(new_name) > 60:
+            err(400, "Nama 2–60 huruf.")
+        async for x in db.users.find({}):
+            if x["id"] != uid and x["name"].lower() == new_name.lower():
+                err(400, f"Nama \"{new_name}\" sudah dipakai pengguna lain.")
+        if new_name != target["name"]:
+            upd["name"] = new_name
+        elif len(body) == 1:
+            err(400, "Nama tidak berubah.")
     if body.get("newPin"):
         if not re.fullmatch(r"\d{6}", str(body["newPin"])):
             err(400, "PIN harus 6 angka.")
@@ -854,6 +868,12 @@ async def update_user(uid: str, body: Dict[str, Any] = Body(...), u: dict = Depe
     res = await db.users.update_one({"id": uid}, {"$set": upd})
     if not res.matched_count:
         err(404, "Pengguna tidak ditemukan.")
+    if "name" in upd:
+        # Nama yang tampil di kartu ikut berganti; riwayat lama tetap mencatat nama saat itu.
+        await db.requests.update_many({"requesterId": uid}, {"$set": {"requesterName": upd["name"]}})
+        await db.requests.update_many({"designerId": uid}, {"$set": {"designerName": upd["name"]}})
+        await db.audit.insert_one({"id": str(uuid.uuid4()), "at": now_iso(), "by": u["id"], "byName": u["name"],
+                                   "action": "Ubah nama pengguna", "userId": uid, "from": target["name"], "to": upd["name"]})
     return public_user(clean(await db.users.find_one({"id": uid})))
 
 

@@ -331,13 +331,25 @@ export function BrandKit() {
 const ROLES = ['Requester', 'Manager Divisi', 'Designer', 'Creative Lead', 'Admin']
 
 export function SettingsPage() {
-  const { user, settings, reloadSettings } = useApp()
+  const { user, settings, reloadSettings, setUser } = useApp()
   const [tab, setTab] = useState('Pengguna')
   const { data: users, reload } = useLoad(() => api('/users'))
   const [types, setTypes] = useState(settings.types)
   const [holiday, setHoliday] = useState('')
   const [wh, setWh] = useState(settings.workHours || { start: '08:00', end: '17:00', breakStart: '12:00', breakEnd: '13:00' })
   const [pinFor, setPinFor] = useState(null)
+  const [nameFor, setNameFor] = useState(null)
+  const [newName, setNewName] = useState('')
+  const [nameErr, setNameErr] = useState(null)
+  const saveName = async () => {
+    setNameErr(null)
+    try {
+      const x = await api(`/users/${nameFor.id}`, { method: 'PUT', body: { name: newName } })
+      toast.success(`Nama diubah menjadi ${x.name}.`)
+      if (nameFor.id === user.id) setUser({ ...user, name: x.name })
+      setNameFor(null); reload()
+    } catch (e) { setNameErr(e) }
+  }
   const [newPin, setNewPin] = useState('')
 
   const upd = async (u, body) => {
@@ -385,7 +397,7 @@ export function SettingsPage() {
             const locked = u.role === 'Admin' && user.role !== 'Admin'
             return (
             <div key={u.id} className={`card !shadow-pop-sm p-3 grid grid-cols-2 md:grid-cols-[1.4fr_1fr_1fr_110px_90px_auto] gap-2 items-center ${u.active ? '' : 'opacity-50'}`}>
-              <div className="col-span-2 md:col-span-1 flex items-center gap-2 min-w-0"><Avatar user={u} /><div className="min-w-0"><div className="font-bold truncate">{u.name}</div><div className="text-xs text-muted truncate">{u.jobTitle || '-'}{u.email ? ` · ${u.email}` : ''}</div></div></div>
+              <div className="col-span-2 md:col-span-1 flex items-center gap-2 min-w-0"><Avatar user={u} /><div className="min-w-0"><div className="font-bold flex items-center gap-1 min-w-0"><span className="truncate">{u.name}</span>{user.role === 'Admin' && <button onClick={() => { setNameFor(u); setNewName(u.name) }} className="shrink-0 w-10 h-10 -my-2 rounded-lg hover:bg-ink/10 flex items-center justify-center" aria-label={`Ubah nama ${u.name}`}><Pencil size={15} /></button>}</div><div className="text-xs text-muted truncate">{u.jobTitle || '-'}{u.email ? ` · ${u.email}` : ''}</div></div></div>
               <select className="input" value={u.division} onChange={(e) => upd(u, { division: e.target.value })} aria-label="Divisi" disabled={locked}>{settings.divisions.map((d) => <option key={d.name}>{d.name}</option>)}</select>
               <select className="input" value={u.role} onChange={(e) => upd(u, { role: e.target.value })} aria-label="Role" disabled={u.id === user.id || locked}>{ROLES.map((r) => <option key={r} disabled={r === 'Admin' && user.role !== 'Admin'}>{r}</option>)}</select>
               <select className="input" value={u.specialty} onChange={(e) => upd(u, { specialty: e.target.value })} aria-label="Spesialis" disabled={locked}>{['Semua', 'Digital', 'Cetak', 'Video'].map((r) => <option key={r}>{r}</option>)}</select>
@@ -456,6 +468,12 @@ export function SettingsPage() {
           )}
         </div>
       )}
+
+      <Modal open={!!nameFor} onClose={() => setNameFor(null)} title={`Ubah nama ${nameFor?.name || ''}`}>
+        <Field label="Nama baru" hint="Nama ini dipakai di daftar masuk, kartu request, dan Dashboard. Riwayat lama tetap mencatat nama sebelumnya."><input className="input" maxLength={60} value={newName} autoFocus onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && saveName()} /></Field>
+        <div className="mt-3"><ErrorBox error={nameErr} /></div>
+        <Btn kind="primary" className="w-full mt-3" disabled={newName.trim().length < 2 || newName.trim() === nameFor?.name} onClick={saveName}>Simpan nama</Btn>
+      </Modal>
 
       <Modal open={!!pinFor} onClose={() => setPinFor(null)} title={`Reset PIN ${pinFor?.name || ''}`}>
         <Field label="PIN baru (6 angka)"><input className="input text-center tracking-[0.5em] font-extrabold text-xl" inputMode="numeric" maxLength={6} value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} /></Field>

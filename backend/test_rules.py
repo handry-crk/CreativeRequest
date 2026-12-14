@@ -396,6 +396,20 @@ if os.environ.get("REPORT_HUB_API_KEY"):
     check("API standar terbuka dengan kunci", res[0] == 200 and res[1]["app"] == "creative" and res[1]["granularity"] == "month"
           and [x["value"] for x in res[1]["metrics"]] == [x["value"] for x in dk["metrics"]] and res[1]["notes"]["issues"] == "Brief sering kurang", res)
 
+print("Ubah nama")
+check("Creative Lead tidak bisa mengubah nama", call("PUT", f"/api/users/{tari_id}", {"name": "Tari Baru"}, agoy)[0] == 403)
+check("Requester tidak bisa mengubah namanya sendiri", call("PUT", f"/api/users/{tari_id}", {"name": "Tari Baru"}, tari)[0] == 403)
+check("Nama yang sudah dipakai ditolak", call("PUT", f"/api/users/{tari_id}", {"name": "lia t"}, admin)[0] == 400)
+check("Nama terlalu pendek ditolak", call("PUT", f"/api/users/{tari_id}", {"name": " T "}, admin)[0] == 400)
+s, x = call("PUT", f"/api/users/{tari_id}", {"name": "  Tari   Wulandari "}, admin)
+check("Admin mengubah nama (spasi dirapikan)", s == 200 and x["name"] == "Tari Wulandari", x)
+check("Nama baru muncul di daftar masuk", any(n["name"] == "Tari Wulandari" for n in call("GET", "/api/auth/names")[1]))
+check("Kartu request ikut berganti nama pengaju", any(c["requesterName"] == "Tari Wulandari" for c in call("GET", "/api/queue")[1]["cards"]) and not any(c["requesterName"] == "Tari T" for c in call("GET", "/api/queue")[1]["cards"]))
+s, x = call("PUT", f"/api/users/{dina_id}", {"name": "Dina Pratiwi"}, admin)
+check("Nama desainer di kartu ikut berganti", any(c.get("designerName") == "Dina Pratiwi" for c in call("GET", "/api/queue")[1]["cards"]))
+check("Pengguna tetap bisa masuk dengan PIN lama", call("POST", "/api/auth/login", {"userId": tari_id, "pin": "111111"})[0] == 200)
+check("Admin bisa mengubah namanya sendiri", call("PUT", f"/api/users/{admin_id}", {"name": "Admin CRK"}, admin)[1]["name"] == "Admin CRK")
+
 print("Login")
 for i in range(4):
     call("POST", "/api/auth/login", {"userId": lia_id, "pin": "000000"})
