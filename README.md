@@ -34,7 +34,11 @@ hPanel -> Domains -> DNS Zone -> tambah CNAME `request` ke alamat yang diberi Ra
 
 ## Notifikasi & info pembaruan
 - Pengaju mendapat kabar di ikon lonceng saat hasil siap direview, revisi selesai dikerjakan, dan file final diserahkan.
-- Email ikut terkirim bila `RESEND_API_KEY`, `EMAIL_FROM` (domain terverifikasi di Resend), dan `PUBLIC_BASE_URL` diisi.
+- Email progres ke pengaju (brief diterima/dikembalikan/ditolak, hasil siap, revisi selesai, file final, pengingat) lewat akun Google Workspace:
+  1. Akun pengirim mis. `creative@citarasakuliner.com` dengan Verifikasi 2 Langkah aktif.
+  2. Buat App Password di myaccount.google.com/apppasswords.
+  3. Isi `SMTP_USER`, `SMTP_PASS`, dan `PUBLIC_BASE_URL` di Railway, deploy ulang, lalu Pengaturan -> Email -> Kirim uji.
+  Pengaju bisa mematikan email di Profil. Tim Creative tetap lewat lonceng.
 - Creative Lead dan desainer juga mendapat kabar (brief baru, ditugaskan, revisi diminta, hasil disetujui, review internal).
 - Pengingat otomatis sekali per hari kerja mulai 09.00 WIB: hasil belum direview 2 hari kerja, brief dikembalikan belum dilengkapi 1 hari kerja, brief belum dicek 1 hari kerja. Matikan dengan `DISABLE_REMINDERS=true`.
 - Info pembaruan fitur tampil sekali saat pengguna masuk; Admin/Creative Lead menulisnya di Pengaturan -> Info pembaruan.

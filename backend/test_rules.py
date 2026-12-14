@@ -410,6 +410,28 @@ check("Nama desainer di kartu ikut berganti", any(c.get("designerName") == "Dina
 check("Pengguna tetap bisa masuk dengan PIN lama", call("POST", "/api/auth/login", {"userId": tari_id, "pin": "111111"})[0] == 200)
 check("Admin bisa mengubah namanya sendiri", call("PUT", f"/api/users/{admin_id}", {"name": "Admin CRK"}, admin)[1]["name"] == "Admin CRK")
 
+print("Email")
+check("Status email hanya untuk Admin", call("GET", "/api/email/status", None, agoy)[0] == 403)
+s, es = call("GET", "/api/email/status", None, admin)
+check("Status email terbaca", s == 200 and es["mode"] in ("off", "smtp", "resend"), es.get("mode"))
+check("Email uji tanpa alamat ditolak", call("POST", "/api/email/test", {}, admin)[0] == 400)
+s, me2 = call("PUT", "/api/me/prefs", {"emailNotify": False}, tari)
+check("Pengaju bisa mematikan email progres", me2["prefs"]["emailNotify"] is False)
+if es["mode"] == "off":
+    check("Tanpa pengaturan email: tidak ada email tercatat", es["sent"] == 0 and es["failed"] == 0)
+    check("Email uji ditolak bila email belum diatur", call("POST", "/api/email/test", {"to": "a@citarasakuliner.com"}, admin)[0] == 400)
+else:
+    check("Email progres tercatat terkirim, hanya ke pengaju", es["sent"] > 0 and all(x["userId"] in (tari_id, pur_id) for x in es["log"] if x.get("kind") != "uji"), [x.get("to") for x in es["log"]][:5])
+    n0 = es["sent"]
+    s, x = call("POST", "/api/requests", {**BRIEF, "title": "Tanpa email"}, tari)
+    call("POST", f"/api/requests/{x['id']}/submit", None, tari)
+    call("POST", f"/api/requests/{x['id']}/check-brief", {"decision": "kembalikan", "missing": ["Referensi ada"], "note": "x"}, agoy)
+    import time; time.sleep(1)
+    check("Email tidak dikirim setelah pengaju mematikannya", call("GET", "/api/email/status", None, admin)[1]["sent"] == n0)
+    s, e = call("POST", "/api/email/test", {"to": "uji@citarasakuliner.com"}, admin)
+    check("Email uji Admin terkirim", s == 200 and e["status"] == "terkirim", e)
+call("PUT", "/api/me/prefs", {"emailNotify": True}, tari)
+
 print("Login")
 for i in range(4):
     call("POST", "/api/auth/login", {"userId": lia_id, "pin": "000000"})

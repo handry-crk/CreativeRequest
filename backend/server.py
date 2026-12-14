@@ -531,34 +531,161 @@ async def designer_load(uid: str) -> int:
 
 
 # ---------------------------------------------------------------- notifikasi & info pembaruan
-def _send_email(to: str, subject: str, html: str):
+# Email lewat akun Google Workspace (SMTP Gmail). Diisi di Railway:
+#   SMTP_USER=creative@citarasakuliner.com, SMTP_PASS=<App Password 16 huruf>
+# Opsional: SMTP_HOST (bawaan smtp.gmail.com), SMTP_PORT (587), EMAIL_FROM, EMAIL_REPLY_TO.
+SMTP_USER = os.environ.get("SMTP_USER", "").strip()
+SMTP_PASS = os.environ.get("SMTP_PASS", "").replace(" ", "")
+SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com" if SMTP_USER else "").strip()
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587") or 587)
+EMAIL_REPLY_TO = os.environ.get("EMAIL_REPLY_TO", "").strip()
+if SMTP_USER and not os.environ.get("EMAIL_FROM"):
+    EMAIL_FROM = f"Creative Request <{SMTP_USER}>"
+
+
+def email_mode() -> str:
+    if SMTP_HOST and SMTP_USER and SMTP_PASS:
+        return "smtp"
+    if RESEND_API_KEY:
+        return "resend"
+    return "off"
+
+
+# Kabar yang dikirim juga lewat email: progres request untuk pengaju.
+EMAIL_KINDS = {"brief-diterima", "brief-dikembalikan", "ditolak", "hasil-siap", "revisi-selesai", "selesai", "pengingat"}
+KIND_LABEL = {
+    "brief-diterima": "Brief diterima", "brief-dikembalikan": "Perlu dilengkapi", "ditolak": "Ditolak",
+    "hasil-siap": "Siap direview", "revisi-selesai": "Revisi selesai", "selesai": "Selesai", "pengingat": "Pengingat",
+}
+
+
+def _esc(v: Any) -> str:
+    return (str(v or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;"))
+
+
+BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"]
+
+
+def _tgl(v: Optional[str]) -> str:
+    try:
+        d = date.fromisoformat(v)
+        return f"{d.day} {BULAN[d.month - 1]} {d.year}"
+    except Exception:
+        return v or ""
+
+
+def build_email(title: str, body: str, r: dict, kind: str, name: str) -> tuple:
+    link = f"{PUBLIC_BASE_URL.rstrip('/')}/r/{r.get('id')}" if PUBLIC_BASE_URL else ""
+    steps = ["Diajukan", "Antre", "Dikerjakan", "Review", "Selesai"]
+    at = {"brief-diterima": 1, "brief-dikembalikan": 0, "ditolak": 0, "hasil-siap": 3, "revisi-selesai": 3, "selesai": 4, "pengingat": None}.get(kind)
+    if at is None:
+        at = {S_SUBMITTED: 0, S_INCOMPLETE: 0, S_QUEUE: 1, S_WORK: 2, S_REVISION: 2, S_INTERNAL: 2, S_REVIEW: 3, S_APPROVED: 3, S_DONE: 4}.get(r.get("status"), 0)
+    track = "".join(
+        f'<td style="padding:0 2px;text-align:center;font:700 11px Arial,sans-serif;color:{"#1F1A1A" if i <= at else "#a89a90"}">'
+        f'<div style="height:8px;border-radius:4px;background:{"#D7191F" if i <= at else "#EBD9DA"};margin-bottom:4px"></div>{s}</td>'
+        for i, s in enumerate(steps))
+    btn = (f'<a href="{_esc(link)}" style="display:inline-block;background:#D7191F;color:#fff;padding:12px 20px;border-radius:10px;'
+           f'text-decoration:none;font:700 15px Arial,sans-serif;border:2px solid #1F1A1A">Buka request</a>') if link else ""
+    rows = "".join(f'<tr><td style="padding:3px 12px 3px 0;color:#70625a">{k}</td><td style="padding:3px 0;color:#1F1A1A;font-weight:700">{_esc(v)}</td></tr>'
+                   for k, v in [("Kode", r.get("code")), ("Judul", r.get("title")), ("Jenis", r.get("type")),
+                                ("Dibutuhkan", _tgl(r.get("neededDate"))), ("Desainer", r.get("designerName") or "-")] if v)
+    html = f"""<!doctype html><html><body style="margin:0;background:#FFF4E0;padding:20px 12px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#fff;border:2px solid #1F1A1A;border-radius:16px;overflow:hidden">
+<tr><td style="background:#D7191F;padding:16px 20px;color:#fff;font:900 20px Arial,sans-serif;letter-spacing:.5px">CREATIVE REQUEST
+<span style="float:right;background:#F5B800;color:#1F1A1A;border:2px solid #1F1A1A;border-radius:8px;padding:2px 8px;font:800 11px Arial,sans-serif;text-transform:uppercase">{_esc(KIND_LABEL.get(kind, "Kabar"))}</span></td></tr>
+<tr><td style="padding:20px;font:15px/1.5 Arial,sans-serif;color:#1F1A1A">
+<p style="margin:0 0 6px">Halo {_esc(name)},</p>
+<h1 style="margin:0 0 8px;font:800 22px/1.25 Arial,sans-serif">{_esc(title)}</h1>
+<p style="margin:0 0 16px">{_esc(body)}</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 16px"><tr>{track}</tr></table>
+<table role="presentation" cellspacing="0" cellpadding="0" style="font:14px Arial,sans-serif;margin:0 0 18px">{rows}</table>
+{btn}
+</td></tr>
+<tr><td style="padding:12px 20px;border-top:1px solid #EBD9DA;font:12px Arial,sans-serif;color:#70625a">
+Email otomatis dari CRK Creative Request karena kamu mengajukan request ini. Matikan email di Profil &rarr; Email progres request.</td></tr>
+</table></body></html>"""
+    text = f"Halo {name},\n\n{title}\n{body}\n\nKode: {r.get('code')}\nJudul: {r.get('title')}\n" + (f"\nBuka request: {link}\n" if link else "") + \
+           "\n-- CRK Creative Request. Matikan email di Profil > Email progres request."
+    return html, text
+
+
+def _send_smtp(to: str, subject: str, html: str, text: str):
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+    from email.utils import formataddr, make_msgid, parseaddr
+
+    msg = EmailMessage()
+    nm, addr = parseaddr(EMAIL_FROM)
+    msg["From"] = formataddr((nm or "Creative Request", addr or SMTP_USER))
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Message-ID"] = make_msgid(domain=(SMTP_USER.split("@")[-1] or "localhost"))
+    if EMAIL_REPLY_TO:
+        msg["Reply-To"] = EMAIL_REPLY_TO
+    msg.set_content(text)
+    msg.add_alternative(html, subtype="html")
+    ctx = ssl.create_default_context()
+    if SMTP_PORT == 465:
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=20, context=ctx) as s:
+            s.login(SMTP_USER, SMTP_PASS)
+            s.send_message(msg)
+    else:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as s:
+            s.ehlo()
+            if s.has_extn("starttls"):
+                s.starttls(context=ctx)
+                s.ehlo()
+            if SMTP_PASS and s.has_extn("auth"):
+                s.login(SMTP_USER, SMTP_PASS)
+            s.send_message(msg)
+
+
+def _send_resend(to: str, subject: str, html: str, text: str):
     req = urllib.request.Request(
         "https://api.resend.com/emails", method="POST",
-        data=json.dumps({"from": EMAIL_FROM, "to": [to], "subject": subject, "html": html}).encode(),
+        data=json.dumps({"from": EMAIL_FROM, "to": [to], "subject": subject, "html": html, "text": text}).encode(),
         headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
     )
-    try:
-        urllib.request.urlopen(req, timeout=10).read()
-    except Exception as e:  # email tidak boleh menggagalkan alur kerja
-        log.warning("Email ke %s gagal: %s", to, e)
+    urllib.request.urlopen(req, timeout=15).read()
+
+
+async def send_email(to: str, subject: str, html: str, text: str, meta: dict) -> dict:
+    """Kirim email di thread terpisah; hasilnya dicatat di email_log. Email gagal tidak menggagalkan alur kerja."""
+    mode = email_mode()
+    entry = {"id": str(uuid.uuid4()), "at": now_iso(), "to": to, "subject": subject, "mode": mode, **meta}
+    if mode == "off":
+        entry.update({"status": "off", "error": "Email belum diatur."})
+    else:
+        fn = _send_smtp if mode == "smtp" else _send_resend
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, fn, to, subject, html, text)
+            entry["status"] = "terkirim"
+        except Exception as e:
+            entry.update({"status": "gagal", "error": f"{type(e).__name__}: {str(e)[:200]}"})
+            log.warning("Email ke %s gagal: %s", to, e)
+    await db.email_log.insert_one(dict(entry))
+    return entry
 
 
 async def notify(user_id: Optional[str], kind: str, title: str, body: str, r: dict, actor: dict):
-    """Kabar untuk satu pengguna: selalu di aplikasi, plus email bila RESEND_API_KEY diisi."""
+    """Kabar untuk satu pengguna: selalu di lonceng aplikasi. Progres request untuk pengaju juga dikirim
+    ke email kantornya bila email sudah diatur dan pengaju tidak mematikannya."""
     if not user_id or user_id == actor.get("id"):
         return
     await db.notifications.insert_one({
         "id": str(uuid.uuid4()), "userId": user_id, "kind": kind, "title": title, "body": body,
         "requestId": r.get("id"), "code": r.get("code"), "byName": actor.get("name"), "at": now_iso(), "read": False,
     })
-    if RESEND_API_KEY:
-        target = await db.users.find_one({"id": user_id, "active": True})
-        if target and target.get("email"):
-            link = f"{PUBLIC_BASE_URL}/r/{r.get('id')}" if PUBLIC_BASE_URL else ""
-            btn = f'<p><a href="{link}" style="background:#D7191F;color:#fff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:700">Buka request</a></p>' if link else ""
-            html = (f'<div style="font-family:Arial,sans-serif;max-width:520px"><h2 style="color:#1F1A1A">{title}</h2>'
-                    f'<p style="color:#1F1A1A">{body}</p>{btn}<p style="color:#70625a;font-size:12px">CRK Creative Request</p></div>')
-            asyncio.get_running_loop().run_in_executor(None, _send_email, target["email"], f"[{r.get('code')}] {title}", html)
+    if email_mode() == "off" or kind not in EMAIL_KINDS or user_id != r.get("requesterId"):
+        return
+    target = await db.users.find_one({"id": user_id, "active": True})
+    if not target or not target.get("email") or (target.get("prefs") or {}).get("emailNotify") is False:
+        return
+    html, text = build_email(title, body, r, kind, target["name"])
+    asyncio.get_running_loop().create_task(send_email(
+        target["email"], f"[{r.get('code')}] {title}", html, text,
+        {"kind": kind, "userId": user_id, "requestId": r.get("id"), "code": r.get("code")}))
 
 
 async def lead_ids() -> List[str]:
@@ -665,6 +792,10 @@ CHANGELOG_SEED = [
      "items": ["Batas minimal pengajuan sekarang dihitung Senin–Jumat. Sabtu tidak lagi dihitung hari kerja.",
                "Lama pengerjaan di Dashboard dihitung dalam jam kerja.",
                "Pekerjaan yang dikirim di luar jam kerja dicatat sebagai lembur."]},
+    {"id": "2026-12-14-email", "date": "2026-12-14", "title": "Kabar progres request lewat email kantor",
+     "items": ["Pengaju mendapat email saat brief diterima, perlu dilengkapi, hasil siap direview, revisi selesai, dan file final diserahkan.",
+               "Email dikirim ke alamat @citarasakuliner.com yang dipakai saat daftar.",
+               "Bisa dimatikan di Profil → Email progres request."]},
     {"id": "2026-12-14-admin-manager", "date": "2026-12-14", "title": "Admin bisa menyetujui sebagai Manager",
      "items": ["Admin menyetujui sisi Manager untuk request urgent dari semua divisi, termasuk divisi yang belum punya Manager.",
                "Admin ikut mendapat kabar setiap ada request urgent.",
@@ -695,6 +826,8 @@ async def startup():
     if cur and "workHours" not in cur:  # jam kerja tim Creative: Senin-Jumat 08.00-17.00
         await db.settings.update_one({"id": "main"}, {"$set": {"workHours": DEFAULT_SETTINGS["workHours"], "workDays": [1, 2, 3, 4, 5]}})
     for e in CHANGELOG_SEED:
+        if e["id"] == "2026-12-14-email" and email_mode() == "off":
+            continue  # info email baru tampil setelah email benar-benar diatur
         if not await db.changelog.find_one({"id": e["id"]}):
             await db.changelog.insert_one({**e, "createdAt": e["date"] + "T00:00:00+00:00", "seed": True})
     if os.environ.get("DISABLE_REMINDERS", "").lower() != "true":
@@ -784,7 +917,7 @@ async def me(u: dict = Depends(current_user)):
 
 @app.put("/api/me/prefs")
 async def set_prefs(body: Dict[str, Any] = Body(...), u: dict = Depends(current_user)):
-    prefs = {**(u.get("prefs") or {}), **{k: bool(v) for k, v in body.items() if k in ("reduceMotion", "sound", "darkMode")}}
+    prefs = {**(u.get("prefs") or {}), **{k: bool(v) for k, v in body.items() if k in ("reduceMotion", "sound", "darkMode", "emailNotify")}}
     upd: Dict[str, Any] = {"prefs": prefs}
     if isinstance(body.get("avatar"), dict):
         upd["avatar"] = body["avatar"]
@@ -1671,6 +1804,42 @@ async def reminders_run(body: Dict[str, Any] = Body(default={}), u: dict = Depen
     """Jalankan pengingat sekarang (Admin). asOf dipakai untuk uji: anggap hari ini tanggal tersebut."""
     require_roles(u, {"Admin"})
     return await run_reminders(parse_date(body["asOf"]) if body.get("asOf") else None)
+
+
+@app.get("/api/email/status")
+async def email_status(u: dict = Depends(current_user)):
+    require_roles(u, {"Admin"})
+    logs = [clean(x) async for x in db.email_log.find({})]
+    logs.sort(key=lambda x: x["at"], reverse=True)
+    no_email = [x["name"] async for x in db.users.find({"active": True, "role": {"$in": ["Requester", "Manager Divisi"]}}) if not x.get("email")]
+    return {"mode": email_mode(), "from": EMAIL_FROM if email_mode() != "off" else "", "smtpHost": SMTP_HOST, "smtpUser": SMTP_USER,
+            "hasBaseUrl": bool(PUBLIC_BASE_URL), "kinds": sorted(EMAIL_KINDS), "log": logs[:30],
+            "sent": sum(1 for x in logs if x.get("status") == "terkirim"), "failed": sum(1 for x in logs if x.get("status") == "gagal"),
+            "usersWithoutEmail": no_email[:20]}
+
+
+@app.post("/api/email/test")
+async def email_test(body: Dict[str, Any] = Body(default={}), u: dict = Depends(current_user)):
+    """Kirim email contoh (Admin) untuk memastikan akun Google Workspace sudah benar."""
+    require_roles(u, {"Admin"})
+    to = (body.get("to") or u.get("email") or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", to):
+        err(400, "Isi alamat email tujuan uji.")
+    if email_mode() == "off":
+        err(400, "Email belum diatur. Isi SMTP_USER dan SMTP_PASS di Railway, lalu deploy ulang.")
+    sample = {"id": "contoh", "code": "CR-CONTOH", "title": "Flyer Promo B1G1", "type": "Flyer / Poster / Voucher",
+              "neededDate": today_wib().isoformat(), "designerName": "Desainer", "status": S_REVIEW}
+    html, text = build_email("Hasil desain siap direview", "Ini email uji dari Creative Request. Bila email ini sampai, pengaturan email sudah benar.",
+                             sample, "hasil-siap", u["name"])
+    e = await send_email(to, "[Uji] Email Creative Request", html, text, {"kind": "uji", "userId": u["id"]})
+    if e["status"] != "terkirim":
+        err(502, "Email uji gagal dikirim: " + (e.get("error") or ""), hint=SMTP_HINT)
+    return e
+
+
+SMTP_HINT = ("Untuk Google Workspace: pakai akun pengirim (mis. creative@citarasakuliner.com) dengan Verifikasi 2 Langkah aktif, "
+             "buat App Password di myaccount.google.com/apppasswords, lalu isi SMTP_USER dan SMTP_PASS. "
+             "Bila App Password tidak tersedia, Admin Workspace perlu mengizinkannya.")
 
 
 @app.get("/api/changelog")

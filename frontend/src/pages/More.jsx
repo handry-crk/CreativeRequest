@@ -369,7 +369,7 @@ export function SettingsPage() {
     <div>
       <PageTitle tone="bg-brand-cream">Pengaturan</PageTitle>
       <div className="flex gap-2 flex-wrap mb-4">
-        {['Pengguna', 'Jenis & SLA', 'Hari & jam kerja', 'Info pembaruan', 'Data'].map((k) => (
+        {['Pengguna', 'Jenis & SLA', 'Hari & jam kerja', 'Info pembaruan', ...(user.role === 'Admin' ? ['Email'] : []), 'Data'].map((k) => (
           <button key={k} onClick={() => setTab(k)} className={`relative min-h-[44px] px-4 rounded-xl border-2 border-ink font-bold ${tab === k ? 'text-white' : 'bg-card'}`}>
             {tab === k && <motion.span layoutId="stab" className="absolute inset-0 bg-brand rounded-[10px]" />}<span className="relative">{k}</span>
           </button>
@@ -457,6 +457,8 @@ export function SettingsPage() {
 
       {tab === 'Info pembaruan' && <ChangelogAdmin />}
 
+      {tab === 'Email' && user.role === 'Admin' && <EmailAdmin />}
+
       {tab === 'Data' && (
         <div className="card p-4 space-y-3">
           <div><Btn onClick={exportCsv}><Download size={18} /> Unduh semua request (CSV)</Btn></div>
@@ -479,6 +481,76 @@ export function SettingsPage() {
         <Field label="PIN baru (6 angka)"><input className="input text-center tracking-[0.5em] font-extrabold text-xl" inputMode="numeric" maxLength={6} value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))} /></Field>
         <Btn kind="primary" className="w-full mt-3" disabled={newPin.length !== 6} onClick={async () => { await upd(pinFor, { newPin }); setPinFor(null) }}>Simpan PIN</Btn>
       </Modal>
+    </div>
+  )
+}
+
+const EMAIL_LABEL = {
+  'brief-diterima': 'Brief diterima', 'brief-dikembalikan': 'Brief perlu dilengkapi', ditolak: 'Request ditolak',
+  'hasil-siap': 'Hasil siap direview', 'revisi-selesai': 'Revisi selesai dikerjakan', selesai: 'File final diserahkan', pengingat: 'Pengingat (menunggu review / belum dilengkapi)',
+}
+
+function EmailAdmin() {
+  const { user } = useApp()
+  const { data, reload } = useLoad(() => api('/email/status'))
+  const [to, setTo] = useState(user.email || '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  if (!data) return <Skeleton />
+  const on = data.mode !== 'off'
+  const test = async () => {
+    setBusy(true); setError(null)
+    try { await api('/email/test', { method: 'POST', body: { to } }); toast.success(`Email uji terkirim ke ${to}. Cek kotak masuk (dan folder Spam).`); reload() } catch (e) { setError({ message: e.message, missing: e.hint ? [e.hint] : undefined }); reload() }
+    setBusy(false)
+  }
+  return (
+    <div className="space-y-4">
+      <div className={`card p-4 ${on ? '' : '!bg-brand-cream text-brand-char'}`}>
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className={`sticker ${on ? 'bg-[#C9F0D6] text-brand-char' : 'bg-ink/10'}`}>{on ? 'Email aktif' : 'Email belum aktif'}</span>
+          {on && <span className="text-sm font-bold">{data.mode === 'smtp' ? `Google Workspace · ${data.smtpUser}` : 'Resend'}</span>}
+        </div>
+        {on ? (
+          <p className="text-sm font-semibold mt-2">Pengirim: {data.from}. {data.sent} terkirim, {data.failed} gagal.{!data.hasBaseUrl && ' PUBLIC_BASE_URL belum diisi, jadi email tidak memuat tombol "Buka request".'}</p>
+        ) : (
+          <div className="text-sm font-semibold mt-2 space-y-1">
+            <p>Kabar saat ini hanya muncul di lonceng aplikasi. Untuk mengirim lewat Google Workspace:</p>
+            <ol className="list-decimal pl-5 space-y-0.5">
+              <li>Siapkan akun pengirim, mis. <b>creative@citarasakuliner.com</b>, dengan Verifikasi 2 Langkah aktif.</li>
+              <li>Buat App Password di <b>myaccount.google.com/apppasswords</b> (16 huruf).</li>
+              <li>Di Railway, isi <code>SMTP_USER</code> (alamat akun) dan <code>SMTP_PASS</code> (App Password), lalu deploy ulang.</li>
+            </ol>
+            <p className="text-muted">Bila menu App Password tidak muncul, Admin Google Workspace perlu mengizinkannya.</p>
+          </div>
+        )}
+      </div>
+      <div className="card p-4">
+        <h2 className="font-display font-extrabold text-lg">Yang dikirim ke email pengaju</h2>
+        <ul className="list-disc pl-5 text-sm font-semibold mt-1">{data.kinds.map((k) => <li key={k}>{EMAIL_LABEL[k] || k}</li>)}</ul>
+        <p className="text-xs font-semibold text-muted mt-2">Hanya ke pengaju request. Tim Creative, Manager, dan Admin tetap menerima kabar lewat lonceng. Pengaju bisa mematikannya di Profil.</p>
+        {data.usersWithoutEmail.length > 0 && <p className="text-xs font-semibold text-brand mt-2">Tanpa alamat email (tidak menerima email): {data.usersWithoutEmail.join(', ')}.</p>}
+      </div>
+      <div className="card p-4 space-y-3">
+        <h2 className="font-display font-extrabold text-lg">Kirim email uji</h2>
+        <div className="flex gap-2 flex-wrap">
+          <input className="input !w-auto flex-1 min-w-[220px]" type="email" placeholder="nama@citarasakuliner.com" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Email tujuan uji" />
+          <Btn kind="primary" disabled={busy || !on || !to.includes('@')} onClick={test}>{busy ? 'Mengirim…' : 'Kirim uji'}</Btn>
+        </div>
+        <ErrorBox error={error} />
+      </div>
+      {data.log.length > 0 && (
+        <div className="card p-4">
+          <h2 className="font-display font-extrabold text-lg mb-2">Email terakhir</h2>
+          <div className="space-y-1.5">
+            {data.log.map((x) => (
+              <div key={x.id} className="flex items-start justify-between gap-3 text-sm border-b border-ink/10 pb-1.5">
+                <div className="min-w-0"><div className="font-bold truncate">{x.subject}</div><div className="text-xs text-muted truncate">{x.to} · {fmtDateTime(x.at)}{x.error ? ` · ${x.error}` : ''}</div></div>
+                <span className={`chip shrink-0 ${x.status === 'terkirim' ? 'bg-[#C9F0D6] text-brand-char' : x.status === 'gagal' ? 'bg-brand text-white' : 'bg-ink/10'}`}>{x.status}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -554,6 +626,7 @@ export function Profile() {
         <Switch on={!!prefs.reduceMotion} onChange={(v) => save({ reduceMotion: v })} label="Kurangi animasi" hint="Tanpa confetti dan gerakan berulang." />
         <Switch on={!!prefs.sound} onChange={(v) => save({ sound: v })} label="Suara" hint="Bunyi singkat saat brief dikirim dan request selesai." />
         <Switch on={!!prefs.darkMode} onChange={(v) => save({ darkMode: v })} label="Mode Lembur" hint="Tampilan gelap." />
+        {user.email && <Switch on={prefs.emailNotify !== false} onChange={(v) => save({ emailNotify: v })} label="Email progres request" hint={`Kabar progres request yang kamu ajukan juga dikirim ke ${user.email}, bila email sudah diaktifkan Admin.`} />}
       </div>
 
       <div className="grid sm:grid-cols-2 gap-2 mb-4 md:hidden">
