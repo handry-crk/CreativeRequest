@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'framer-motion'
 import { toast } from 'sonner'
-import { Award, BarChart3, Bell, Sparkles, Copy, Download, ExternalLink, LogOut, MessageCircle, Palette, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
+import { Award, BarChart3, Bell, History, Sparkles, Copy, Download, ExternalLink, LogOut, MessageCircle, Palette, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
 import { api, copyText, fileUrl, fmtDate, fmtDateTime, safeHref, useApp, useLoad, waReply } from '../lib.jsx'
 import { Avatar, Btn, DivisionChip, Empty, ErrorBox, Field, Mascot, Modal, PageTitle, Skeleton, spring } from '../ui.jsx'
 import { RequestCard } from './Queue.jsx'
@@ -640,6 +640,7 @@ export function Profile() {
         {isCreative && <Btn onClick={async () => (await copyText(waReply(settings))) && toast.success('Balasan WA tersalin.')}><MessageCircle size={18} /> Salin balasan WA</Btn>}
         <Btn onClick={() => notify?.openPanel()}><Bell size={18} /> Kabar{notify?.unread ? ` (${notify.unread})` : ''}</Btn>
         <Btn onClick={() => notify?.showNews()}><Sparkles size={18} /> Yang baru</Btn>
+        {isLead && <Btn data-crk-open="log"><History size={18} /> Log aktivitas</Btn>}
         <Btn onClick={() => { signOut(); nav('/masuk') }}><LogOut size={18} /> Keluar</Btn>
       </div>
     </div>

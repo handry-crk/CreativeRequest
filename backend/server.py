@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import Body, Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 
@@ -340,6 +340,21 @@ async def current_user(u: Optional[dict] = Depends(optional_user)) -> dict:
     if not u:
         err(401, "Silakan masuk dulu.")
     return u
+
+
+# ---------------------------------------------------------------- Log aktivitas standar CRK (15 Des 2026)
+# Yang baru di app ini tetap memakai changelog sendiri (/api/changelog); modul standar dipakai untuk Log aktivitas.
+from crk_activity import CRKActivity  # noqa: E402
+
+crk = CRKActivity(
+    app_name="Creative Request", db=lambda: db, user_dep=current_user, mode="log",
+    ident=lambda u: (u.get("id"), u.get("name"), u.get("role")),
+    is_admin=lambda u: u.get("role") == "Admin", can_view_log=lambda u: u.get("role") in LEAD_ROLES,
+    roles={r: r for r in ROLES},
+    page_labels={"/": "Beranda", "/masuk": "Masuk", "/dashboard": "Dashboard", "/brand-kit": "Brand Kit",
+                 "/direksi": "Report Direksi", "/pengaturan": "Pengaturan", "/lainnya": "Lainnya", "/antrean": "Antrean",
+                 "/request/:id": "Detail request", "/baru": "Request baru", "/ide": "Ruang ide"})
+app.include_router(crk.router)
 
 
 def require_roles(u: dict, roles: set, msg: str = "Anda tidak punya akses untuk tindakan ini."):
@@ -888,14 +903,16 @@ async def register(body: Dict[str, Any] = Body(...)):
 
 
 @app.post("/api/auth/login")
-async def login(body: Dict[str, Any] = Body(...)):
+async def login(request: Request, body: Dict[str, Any] = Body(...)):
     u = clean(await db.users.find_one({"id": body.get("userId"), "active": True}))
     if not u:
+        await crk.record("gagal masuk", None, request, name=str(body.get("userId") or "")[:60], detail="Nama tidak dikenal")
         err(400, "Nama tidak ditemukan.")
     if u.get("approved") is False:
         err(403, "Akun menunggu persetujuan Admin.")
     if u.get("lockedUntil", 0) > time.time():
         mins = int((u["lockedUntil"] - time.time()) / 60) + 1
+        await crk.record("gagal masuk", u, request, detail="Akun terkunci")
         err(423, f"Terlalu banyak PIN salah. Coba lagi dalam {mins} menit.")
     if not verify_pin(str(body.get("pin") or ""), u["pinHash"]):
         failed = u.get("failed", 0) + 1
@@ -903,10 +920,12 @@ async def login(body: Dict[str, Any] = Body(...)):
         if failed >= 5:
             upd = {"failed": 0, "lockedUntil": time.time() + 15 * 60}
         await db.users.update_one({"id": u["id"]}, {"$set": upd})
+        await crk.record("gagal masuk", u, request, detail="PIN salah")
         if failed >= 5:
             err(423, "PIN salah 5 kali. Akun dikunci 15 menit.")
         err(400, f"PIN salah. Sisa percobaan: {5 - failed}.")
     await db.users.update_one({"id": u["id"]}, {"$set": {"failed": 0, "lockedUntil": 0}})
+    await crk.record("masuk", u, request)
     return {"token": make_token(u["id"]), "user": public_user(u)}
 
 
