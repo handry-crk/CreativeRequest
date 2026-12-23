@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { DndContext, DragOverlay, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
+import { DndContext, DragOverlay, MouseSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
 import { toast } from 'sonner'
 import { api, fmtDate, usePolling, useApp } from '../lib.jsx'
 import { Avatar, DeadlineRing, DivisionChip, Empty, Lives, PageTitle, Skeleton, StatusChip, Tile, UrgentFlame, spring } from '../ui.jsx'
@@ -42,21 +42,30 @@ export function RequestCard({ c, onClick, highlight, dragging, shake }) {
 function DraggableCard({ c, canDrag, ...rest }) {
   const { listeners, setNodeRef, isDragging } = useDraggable({ id: c.id, disabled: !canDrag })
   return (
-    <div ref={setNodeRef} {...listeners} className={isDragging ? 'opacity-30' : ''} style={{ touchAction: canDrag ? 'none' : undefined }}>
+    <div ref={setNodeRef} {...listeners} className={isDragging ? 'opacity-30' : ''} style={{ touchAction: canDrag ? 'manipulation' : undefined }}>
       <RequestCard c={c} {...rest} />
     </div>
   )
 }
 
-function Column({ status, cards, children }) {
+const DONE = 'Selesai'
+const LIMIT = 5
+// Selesai: terbaru dulu. Status lain tetap urut deadline terdekat dari server.
+const byStatus = (cards, s) => {
+  const list = cards.filter((c) => c.status === s)
+  return s === DONE ? list.sort((a, b) => (b.finishedAt || '').localeCompare(a.finishedAt || '')) : list
+}
+
+function Column({ status, cards, footer, children }) {
   const { setNodeRef, isOver } = useDroppable({ id: status })
   return (
-    <div ref={setNodeRef} className={`w-[270px] shrink-0 rounded-2xl border-2 border-dashed p-2 transition-colors ${isOver ? 'border-brand bg-brand-sun/30' : 'border-ink/25 bg-ink/[0.03]'}`}>
+    <div ref={setNodeRef} className={`w-[270px] shrink-0 flex flex-col max-h-[max(420px,calc(100dvh-6rem))] rounded-2xl border-2 border-dashed p-2 transition-colors ${isOver ? 'border-brand bg-brand-sun/30' : 'border-ink/25 bg-ink/[0.03]'}`}>
       <div className="flex items-center justify-between px-1 pb-2">
         <StatusChip status={status} />
         <span className="font-display font-black text-xl">{cards.length}</span>
       </div>
-      <div className="space-y-2.5 min-h-[80px]">{children}</div>
+      <div data-col={status} className="space-y-2.5 min-h-[80px] overflow-y-auto overscroll-contain -mx-1 px-1 pt-1 pb-2 pr-2 [scrollbar-width:thin]">{children}</div>
+      {footer}
     </div>
   )
 }
@@ -70,7 +79,13 @@ export default function Queue() {
   const [dragId, setDragId] = useState(null)
   const [shakeId, setShakeId] = useState(null)
   const [moved, setMoved] = useState({})
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
+  const [allDone, setAllDone] = useState(false)
+  const [shown, setShown] = useState({}) // HP: jumlah kartu yang tampil per status
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    // layar sentuh: tahan sebentar untuk menggeser kartu, usap biasa untuk menggulir kolom
+    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
+  )
 
   const load = async () => {
     try {
@@ -120,6 +135,8 @@ export default function Queue() {
 
   const statuses = q.statuses.filter((s) => s !== 'Menunggu Persetujuan Urgent' || q.counts[s] > 0)
   const activeTab = tab && statuses.includes(tab) ? tab : statuses.find((s) => cards.some((c) => c.status === s)) || statuses[0]
+  const mobileList = byStatus(cards, activeTab)
+  const mobileShown = shown[activeTab] || LIMIT
   const dragCard = dragId && q.cards.find((c) => c.id === dragId)
   const line = q.active === 0 ? 'Antrean kosong. Saatnya rapikan Brand Kit!' : `${q.active} request jalan` + (q.atRisk ? `, ${q.atRisk} mendekati deadline` : '') + (q.overdue ? `, ${q.overdue} lewat deadline` : '') + '.'
 
@@ -158,10 +175,16 @@ export default function Queue() {
             <DndContext sensors={sensors} onDragStart={(e) => setDragId(e.active.id)} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
               <div className="flex gap-3 overflow-x-auto pb-4 items-start">
                 {statuses.map((s) => {
-                  const list = cards.filter((c) => c.status === s)
+                  const list = byStatus(cards, s)
+                  const long = s === DONE && list.length > LIMIT
+                  const visible = long && !allDone ? list.slice(0, LIMIT) : list
                   return (
-                    <Column key={s} status={s} cards={list}>
-                      {list.map((c) => (
+                    <Column key={s} status={s} cards={list} footer={long && (
+                      <button onClick={() => setAllDone((v) => !v)} aria-expanded={allDone} className="mt-1 shrink-0 w-full min-h-[44px] rounded-xl border-2 border-ink bg-card font-bold text-sm">
+                        {allDone ? 'Tampilkan 5 terbaru' : `Lihat semua (${list.length})`}
+                      </button>
+                    )}>
+                      {visible.map((c) => (
                         <DraggableCard key={c.id} c={c} canDrag={isCreative} onClick={() => open(c)} highlight={moved[c.id]} shake={shakeId === c.id} />
                       ))}
                     </Column>
@@ -186,12 +209,15 @@ export default function Queue() {
               })}
             </div>
               <motion.div key={activeTab} className="space-y-3" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.04 } } }}>
-                {cards.filter((c) => c.status === activeTab).map((c) => (
+                {mobileList.slice(0, mobileShown).map((c) => (
                   <motion.div key={c.id} variants={{ hidden: { opacity: 0, y: 16 }, show: { opacity: 1, y: 0 } }}>
                     <RequestCard c={c} onClick={() => open(c)} highlight={moved[c.id]} />
                   </motion.div>
                 ))}
-                {cards.filter((c) => c.status === activeTab).length === 0 && <p className="text-center text-muted font-semibold py-8">Tidak ada request di status ini.</p>}
+                {mobileList.length > mobileShown && (
+                  <button onClick={() => setShown((x) => ({ ...x, [activeTab]: mobileShown + 10 }))} className="w-full min-h-[48px] rounded-xl border-2 border-ink bg-card font-bold">Tampilkan lagi ({mobileList.length - mobileShown})</button>
+                )}
+                {mobileList.length === 0 && <p className="text-center text-muted font-semibold py-8">Tidak ada request di status ini.</p>}
               </motion.div>
           </div>
         </>

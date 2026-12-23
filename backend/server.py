@@ -470,7 +470,7 @@ def is_owner_side(u: dict, r: dict) -> bool:
 def summary(r: dict, st: dict) -> dict:
     keys = ["id", "code", "title", "division", "type", "media", "status", "isUrgent", "priority", "designerId",
             "designerName", "requesterId", "requesterName", "neededDate", "deadlineFinal", "deadlineDraft",
-            "revisionRound", "createdAt", "updatedAt", "thumbnailUrl"]
+            "revisionRound", "createdAt", "updatedAt", "finishedAt", "thumbnailUrl"]
     out = {k: r.get(k) for k in keys}
     out.update(flags(r, st))
     out["outputsTotal"] = len(r.get("outputs") or [])
@@ -807,6 +807,10 @@ CHANGELOG_SEED = [
      "items": ["Batas minimal pengajuan sekarang dihitung Senin–Jumat. Sabtu tidak lagi dihitung hari kerja.",
                "Lama pengerjaan di Dashboard dihitung dalam jam kerja.",
                "Pekerjaan yang dikirim di luar jam kerja dicatat sebagai lembur."]},
+    {"id": "2026-12-23-papan-ringkas", "date": "2026-12-23", "title": "Papan Antrean tidak lagi memanjang",
+     "items": ["Kolom Selesai menampilkan 5 yang terbaru. Ketuk \"Lihat semua\" untuk membuka sisanya.",
+               "Di komputer, tiap kolom digulir sendiri sehingga nama status tetap terlihat.",
+               "Di HP, tiap status menampilkan 5 kartu dulu, lalu \"Tampilkan lagi\"."]},
     {"id": "2026-12-14-email", "date": "2026-12-14", "title": "Kabar progres request lewat email kantor",
      "items": ["Pengaju mendapat email saat brief diterima, perlu dilengkapi, hasil siap direview, revisi selesai, dan file final diserahkan.",
                "Email dikirim ke alamat @citarasakuliner.com yang dipakai saat daftar.",
