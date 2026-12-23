@@ -40,7 +40,7 @@ hPanel -> Domains -> DNS Zone -> tambah CNAME `request` ke alamat yang diberi Ra
   3. Isi `SMTP_USER`, `SMTP_PASS`, dan `PUBLIC_BASE_URL` di Railway, deploy ulang, lalu Pengaturan -> Email -> Kirim uji.
   Pengaju bisa mematikan email di Profil. Tim Creative tetap lewat lonceng.
 - Creative Lead dan desainer juga mendapat kabar (brief baru, ditugaskan, revisi diminta, hasil disetujui, review internal).
-- Pengingat otomatis sekali per hari kerja mulai 09.00 WIB: hasil belum direview 2 hari kerja, brief dikembalikan belum dilengkapi 1 hari kerja, brief belum dicek 1 hari kerja. Matikan dengan `DISABLE_REMINDERS=true`.
+- Pengingat otomatis sekali per hari kerja mulai 09.00 WIB: hasil belum direview 2 hari kerja, brief dikembalikan belum dilengkapi 1 hari kerja, brief belum dicek 1 hari kerja, file final belum diserahkan 1 hari kerja setelah disetujui (ke desainer, digabung). Matikan dengan `DISABLE_REMINDERS=true`.
 - Info pembaruan fitur tampil sekali saat pengguna masuk; Admin/Creative Lead menulisnya di Pengaturan -> Info pembaruan.
 
 ## Jam kerja & performa

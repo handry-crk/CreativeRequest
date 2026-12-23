@@ -736,17 +736,19 @@ SYSTEM = {"id": "system", "name": "Pengingat otomatis"}
 REMIND_REVIEW_DAYS = 2      # hasil menunggu review pengaju
 REMIND_INCOMPLETE_DAYS = 1  # brief dikembalikan belum dilengkapi
 REMIND_CHECK_DAYS = 1       # brief menunggu dicek Creative Lead
+REMIND_HANDOVER_DAYS = 1    # hasil disetujui, file final belum diserahkan desainer
 
 
 async def run_reminders(as_of: Optional[date] = None) -> dict:
     """Pengingat untuk request yang menunggu seseorang. Paling banyak satu kali per hari kerja per request."""
     st = await get_settings()
     today = as_of or today_wib()
-    sent = {"review": 0, "lengkapi": 0, "cek-brief": 0}
+    sent = {"review": 0, "lengkapi": 0, "cek-brief": 0, "serah-terima": 0}
     if not is_workday(today, st):
         return {"sent": sent, "note": "Bukan hari kerja."}
     leads = None
-    async for r in db.requests.find({"status": {"$in": [S_REVIEW, S_INCOMPLETE, S_SUBMITTED]}}):
+    handover: Dict[str, List[tuple]] = {}  # per desainer, supaya satu orang dapat satu kabar walau request-nya banyak
+    async for r in db.requests.find({"status": {"$in": [S_REVIEW, S_INCOMPLETE, S_SUBMITTED, S_APPROVED]}}):
         clean(r)
         try:
             since = datetime.fromisoformat(r.get("statusSince") or r["updatedAt"]).astimezone(WIB).date()
@@ -771,9 +773,26 @@ async def run_reminders(as_of: Optional[date] = None) -> dict:
             await notify_many(leads, "pengingat", "Brief menunggu dicek",
                               f"{title} dari {r.get('division')} sudah {waited} hari kerja menunggu cek brief.", r, SYSTEM)
             sent["cek-brief"] += 1
+        elif r["status"] == S_APPROVED and waited >= REMIND_HANDOVER_DAYS:
+            handover.setdefault(r.get("designerId") or "", []).append((waited, r))
+            continue  # dikirim dan ditandai di bawah
         else:
             continue
         await db.requests.update_one({"id": r["id"]}, {"$set": {f"remind.{r['status']}": today.isoformat()}})
+    for did, rows in handover.items():
+        rows.sort(key=lambda x: -x[0])
+        waited, r = rows[0]  # yang paling lama menunggu; kabar membuka request ini
+        if len(rows) == 1:
+            title = "File final belum diserahkan"
+            body = f'"{r.get("title")}" sudah disetujui {waited} hari kerja lalu. Serahkan file final supaya pengaju bisa memakainya.'
+        else:
+            title = f"{len(rows)} file final belum diserahkan"
+            names = ", ".join(f'"{x.get("title")}"' for _, x in rows[:3]) + (f", dan {len(rows) - 3} lainnya" if len(rows) > 3 else "")
+            body = f"Sudah disetujui pengaju: {names}. Paling lama menunggu {waited} hari kerja."
+        active = did and await db.users.find_one({"id": did, "active": True})
+        await notify_many([did] if active else await lead_ids(), "pengingat", title, body, r, SYSTEM)
+        sent["serah-terima"] += len(rows)
+        await db.requests.update_many({"id": {"$in": [x["id"] for _, x in rows]}}, {"$set": {f"remind.{S_APPROVED}": today.isoformat()}})
     return {"sent": sent, "asOf": today.isoformat()}
 
 
@@ -807,6 +826,9 @@ CHANGELOG_SEED = [
      "items": ["Batas minimal pengajuan sekarang dihitung Senin–Jumat. Sabtu tidak lagi dihitung hari kerja.",
                "Lama pengerjaan di Dashboard dihitung dalam jam kerja.",
                "Pekerjaan yang dikirim di luar jam kerja dicatat sebagai lembur."]},
+    {"id": "2026-12-23-serah-terima", "date": "2026-12-23", "title": "Pengingat serah terima file",
+     "items": ["Desainer diingatkan lewat lonceng bila hasil sudah disetujui tetapi file final belum diserahkan setelah 1 hari kerja.",
+               "Bila ada beberapa request, kabarnya digabung jadi satu."]},
     {"id": "2026-12-23-papan-ringkas", "date": "2026-12-23", "title": "Papan Antrean tidak lagi memanjang",
      "items": ["Kolom Disetujui dan Selesai menampilkan 5 kartu dulu. Ketuk \"Lihat semua\" untuk membuka sisanya.",
                "Di komputer, tiap kolom digulir sendiri sehingga nama status tetap terlihat.",
