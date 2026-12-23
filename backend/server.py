@@ -877,7 +877,7 @@ CHANGELOG_SEED = [
     {"id": "2026-12-23-zzzonline", "date": "2026-12-23", "title": "Kabar saat masuk, menu Update terbaru, dan siapa yang online",
      "items": ["Setiap masuk, kabar yang belum dibaca tampil di layar dan perlu dikonfirmasi.",
                "Menu baru \"Update terbaru\" memuat semua info pembaruan.",
-               "Di bagian atas terlihat siapa yang sedang online dan halaman yang sedang dibuka."]},
+               "Creative Lead dan Admin melihat siapa yang sedang online dan halaman yang sedang dibuka."]},
     {"id": "2026-12-23-zzwajib-login", "date": "2026-12-23", "title": "Wajib masuk untuk melihat aplikasi",
      "items": ["Mode \"Lihat saja\" dihapus. Antrean, Galeri, dan Brand Kit hanya untuk pengguna yang sudah masuk.",
                "Masuk sekarang dengan mengetik email kantor atau nama, lalu PIN. Daftar nama tidak lagi ditampilkan."]},
@@ -929,8 +929,9 @@ async def startup():
     for e in CHANGELOG_SEED:
         if e["id"] == "2026-12-14-email" and email_mode() == "off":
             continue  # info email baru tampil setelah email benar-benar diatur
-        if not await db.changelog.find_one({"id": e["id"]}):
-            await db.changelog.insert_one({**e, "createdAt": e["date"] + "T00:00:00+00:00", "seed": True})
+        # upsert: teks info bawaan ikut diperbarui bila berubah di kode
+        await db.changelog.update_one({"id": e["id"]}, {"$set": {"date": e["date"], "title": e["title"], "items": e["items"]},
+                                                        "$setOnInsert": {"createdAt": e["date"] + "T00:00:00+00:00", "seed": True}}, upsert=True)
     if os.environ.get("DISABLE_REMINDERS", "").lower() != "true":
         asyncio.get_running_loop().create_task(reminder_loop())
     if await db.brandkit.count_documents({}) == 0:
@@ -2036,7 +2037,8 @@ async def presence_beat(body: Dict[str, Any] = Body(default={}), u: dict = Depen
     doc = {"userId": u["id"], "name": u["name"], "avatar": u.get("avatar"), "role": u["role"], "division": u["division"],
            "label": await page_label(body.get("path")), "ts": time.time()}
     await db.presence.update_one({"userId": u["id"]}, {"$set": doc}, upsert=True)
-    return {"online": await online_list(u)}
+    # Daftar online hanya untuk Creative Lead dan Admin; pengguna lain tetap tercatat tetapi tidak melihat daftarnya.
+    return {"online": await online_list(u) if u["role"] in LEAD_ROLES else []}
 
 
 @app.delete("/api/presence")

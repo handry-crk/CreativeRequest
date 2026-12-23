@@ -52,7 +52,7 @@ export function PresenceBar({ online, compact }) {
             </li>
           ))}
         </ul>
-        <p className="text-xs font-semibold text-muted mt-3">{others.length === 0 ? 'Belum ada orang lain yang online. ' : ''}Daftar diperbarui tiap 25 detik. Orang dianggap online selama aplikasinya terbuka di layar.</p>
+        <p className="text-xs font-semibold text-muted mt-3">{others.length === 0 ? 'Belum ada orang lain yang online. ' : ''}Daftar diperbarui tiap 25 detik. Orang dianggap online selama aplikasinya terbuka di layar. Daftar ini hanya terlihat oleh Creative Lead dan Admin.</p>
       </Modal>
     </>
   )

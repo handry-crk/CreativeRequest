@@ -515,6 +515,8 @@ check("Daftar online memuat halaman tiap orang", lab.get("Lia T") == "Antrean" a
 check("Diri sendiri di urutan pertama dan ditandai", pr["online"][0]["me"] is True and pr["online"][0]["name"] == "Agoy T")
 check("Satu orang satu baris walau detak berulang", len(call("POST", "/api/presence", {"path": "/galeri"}, agoy)[1]["online"]) == len(pr["online"]))
 check("Daftar online tidak memuat email atau PIN", all("email" not in o and "pinHash" not in o for o in pr["online"]))
+check("Requester dan desainer tidak melihat daftar online", call("POST", "/api/presence", {"path": "/"}, lia)[1]["online"] == [] and call("POST", "/api/presence", {"path": "/"}, raka)[1]["online"] == [])
+check("Admin melihat daftar online", len(call("POST", "/api/presence", {"path": "/"}, admin)[1]["online"]) >= 3)
 call("DELETE", "/api/presence", None, lia)
 check("Keluar: hilang dari daftar online", "Lia T" not in [o["name"] for o in call("POST", "/api/presence", {"path": "/"}, agoy)[1]["online"]])
 
