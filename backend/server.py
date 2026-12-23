@@ -874,6 +874,10 @@ CHANGELOG_SEED = [
      "items": ["Batas minimal pengajuan sekarang dihitung Senin–Jumat. Sabtu tidak lagi dihitung hari kerja.",
                "Lama pengerjaan di Dashboard dihitung dalam jam kerja.",
                "Pekerjaan yang dikirim di luar jam kerja dicatat sebagai lembur."]},
+    {"id": "2026-12-23-zzzonline", "date": "2026-12-23", "title": "Kabar saat masuk, menu Update terbaru, dan siapa yang online",
+     "items": ["Setiap masuk, kabar yang belum dibaca tampil di layar dan perlu dikonfirmasi.",
+               "Menu baru \"Update terbaru\" memuat semua info pembaruan.",
+               "Di bagian atas terlihat siapa yang sedang online dan halaman yang sedang dibuka."]},
     {"id": "2026-12-23-zzwajib-login", "date": "2026-12-23", "title": "Wajib masuk untuk melihat aplikasi",
      "items": ["Mode \"Lihat saja\" dihapus. Antrean, Galeri, dan Brand Kit hanya untuk pengguna yang sudah masuk.",
                "Masuk sekarang dengan mengetik email kantor atau nama, lalu PIN. Daftar nama tidak lagi ditampilkan."]},
@@ -1998,6 +2002,47 @@ async def email_test(body: Dict[str, Any] = Body(default={}), u: dict = Depends(
 SMTP_HINT = ("Untuk Google Workspace: pakai akun pengirim (mis. creative@citarasakuliner.com) dengan Verifikasi 2 Langkah aktif, "
              "buat App Password di myaccount.google.com/apppasswords, lalu isi SMTP_USER dan SMTP_PASS. "
              "Bila App Password tidak tersedia, Admin Workspace perlu mengizinkannya.")
+
+
+# ---------------------------------------------------------------- siapa yang sedang online
+ONLINE_WINDOW = 75  # detik tanpa detak -> dianggap offline
+PAGE_LABEL = {"/": "Antrean", "/saya": "Request Saya", "/galeri": "Galeri", "/dashboard": "Dashboard", "/brand-kit": "Brand Kit",
+              "/pengaturan": "Pengaturan", "/profil": "Profil", "/direksi": "Report Direksi", "/update": "Update terbaru"}
+
+
+async def page_label(path: str) -> str:
+    path = "/" + str(path or "/").strip("/")[:80]
+    if path in PAGE_LABEL:
+        return PAGE_LABEL[path]
+    if path == "/ajukan" or path.startswith("/ajukan/"):
+        return "Racik Brief (mengisi brief)"
+    if path.startswith("/r/"):
+        r = await db.requests.find_one({"id": path[3:]})
+        return f"Request {r['code']}" if r and r.get("code") else "Detail request"
+    return "Halaman lain"
+
+
+async def online_list(u: dict) -> List[dict]:
+    cut = time.time() - ONLINE_WINDOW
+    rows = [clean(p) async for p in db.presence.find({"ts": {"$gte": cut}})]
+    rows.sort(key=lambda p: (p["userId"] != u["id"], p["name"].lower()))
+    return [{"id": p["userId"], "name": p["name"], "avatar": p.get("avatar"), "role": p.get("role"), "division": p.get("division"),
+             "label": p.get("label"), "me": p["userId"] == u["id"]} for p in rows]
+
+
+@app.post("/api/presence")
+async def presence_beat(body: Dict[str, Any] = Body(default={}), u: dict = Depends(current_user)):
+    """Detak dari aplikasi yang sedang terbuka: catat halaman, kembalikan daftar yang online."""
+    doc = {"userId": u["id"], "name": u["name"], "avatar": u.get("avatar"), "role": u["role"], "division": u["division"],
+           "label": await page_label(body.get("path")), "ts": time.time()}
+    await db.presence.update_one({"userId": u["id"]}, {"$set": doc}, upsert=True)
+    return {"online": await online_list(u)}
+
+
+@app.delete("/api/presence")
+async def presence_leave(u: dict = Depends(current_user)):
+    await db.presence.delete_one({"userId": u["id"]})
+    return {"ok": True}
 
 
 @app.get("/api/changelog")

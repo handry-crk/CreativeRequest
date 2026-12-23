@@ -24,6 +24,9 @@ const KIND = {
   dialihkan: { icon: Repeat, tone: 'bg-brand-cream' },
 }
 
+// Kabar yang hanya perlu diketahui; sisanya menunggu tindakan penerimanya.
+const INFO_KINDS = ['brief-diterima', 'selesai', 'ditolak', 'dibatalkan', 'dialihkan']
+
 const Ctx = createContext(null)
 export const useNotify = () => useContext(Ctx)
 
@@ -34,6 +37,7 @@ export function NotifyProvider({ children }) {
   const [open, setOpen] = useState(false)
   const [news, setNews] = useState(null)
   const [newsOpen, setNewsOpen] = useState(false)
+  const [digest, setDigest] = useState(false) // kabar belum dibaca yang wajib dikonfirmasi tiap masuk
   const known = useRef(null)
 
   const load = async () => {
@@ -43,7 +47,16 @@ export function NotifyProvider({ children }) {
       const ids = new Set(d.items.map((n) => n.id))
       if (known.current === null) {
         // pertama kali setelah masuk: rangkum yang belum dibaca
-        if (d.unread > 0) toast(`${d.unread} kabar baru untuk kamu.`, { icon: '🔔', action: { label: 'Lihat', onClick: () => setOpen(true) } })
+        // Tampil tiap masuk / tiap aplikasi dibuka di tab baru. Muat ulang di tab yang sama tidak mengulang,
+        // kecuali ada kabar yang belum pernah ditampilkan.
+        const key = `cr_digest_${user.id}`
+        let seen = []
+        try { seen = JSON.parse(sessionStorage.getItem(key) || '[]') } catch { /* abaikan */ }
+        const unreadIds = d.items.filter((n) => !n.read).map((n) => n.id)
+        if (unreadIds.some((i) => !seen.includes(i))) {
+          setDigest(true); blip(user.prefs?.sound, 'ding')
+          try { sessionStorage.setItem(key, JSON.stringify(unreadIds)) } catch { /* abaikan */ }
+        }
       } else {
         d.items.filter((n) => !n.read && !known.current.has(n.id)).slice(0, 3).forEach((n) => {
           toast(n.title, { description: `${n.code} · ${n.body}`, icon: '🔔', duration: 8000, action: { label: 'Buka', onClick: () => openItem(n) } })
@@ -72,7 +85,7 @@ export function NotifyProvider({ children }) {
     try { setData(await api('/notifications/read', { method: 'POST', body })) } catch { /* abaikan */ }
   }
   const openItem = (n) => {
-    setOpen(false)
+    setOpen(false); setDigest(false)
     if (!n.read) markRead({ ids: [n.id] })
     if (n.requestId) nav(`/r/${n.requestId}`)
   }
@@ -87,11 +100,46 @@ export function NotifyProvider({ children }) {
     setNewsOpen(true)
   }
 
+  const unreadItems = data.items.filter((n) => !n.read)
+  const todo = unreadItems.filter((n) => !INFO_KINDS.includes(n.kind))
+  const info = unreadItems.filter((n) => INFO_KINDS.includes(n.kind))
   const shown = news ? (news.unseen.length ? news.entries.filter((e) => news.unseen.includes(e.id)) : news.entries.slice(0, 5)) : []
 
   return (
-    <Ctx.Provider value={{ unread: data.unread, openPanel: () => setOpen(true), markRead, showNews, reload: load }}>
+    <Ctx.Provider value={{ unread: data.unread, openPanel: () => setOpen(true), markRead, showNews, reload: load, newsUnseen: news?.unseen.length || 0, markNewsSeen: () => setNews((s) => (s ? { ...s, unseen: [] } : s)) }}>
       {children}
+
+      <Modal open={digest} locked onClose={() => setDigest(false)} title={`${unreadItems.length} kabar menunggu kamu`}>
+        <p className="text-sm font-semibold text-muted mb-3">Halo {user?.name}. Ini yang terjadi sejak terakhir kamu masuk. Ketuk kabar untuk membuka request-nya.</p>
+        {[['Perlu tindakan kamu', todo, 'bg-brand text-white'], ['Untuk diketahui', info, 'bg-brand-sun text-brand-char']].map(([label, list, tone]) => list.length > 0 && (
+          <section key={label} className="mb-3">
+            <h3 className="flex items-center gap-2 font-display font-extrabold mb-1.5"><span className={`chip ${tone}`}>{list.length}</span>{label}</h3>
+            <ul className="space-y-2">
+              {list.map((n) => {
+                const k = KIND[n.kind] || { icon: Bell, tone: 'bg-card' }
+                return (
+                  <li key={n.id}>
+                    <button onClick={() => openItem(n)} className="w-full text-left flex gap-3 rounded-xl border-2 border-ink p-3 bg-card min-h-[56px]">
+                      <span className={`w-10 h-10 rounded-full border-2 border-ink flex items-center justify-center shrink-0 ${k.tone.includes('text-white') ? '' : 'text-brand-char'} ${k.tone}`}><k.icon size={18} /></span>
+                      <span className="min-w-0">
+                        <span className="block font-bold leading-snug">{n.title}</span>
+                        <span className="block text-sm font-medium">{n.body}</span>
+                        <span className="block text-xs text-muted font-semibold mt-0.5">{n.code} · {n.byName} · {fmtDateTime(n.at)}</span>
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        ))}
+        {data.unread > unreadItems.length && <p className="text-xs font-semibold text-muted mb-3">Dan {data.unread - unreadItems.length} kabar lama lainnya di lonceng.</p>}
+        <div className="sticky bottom-0 bg-card pt-2 -mb-1 space-y-2">
+          <Btn kind="primary" className="w-full !min-h-[50px]" onClick={() => setDigest(false)}>Oke, sudah saya lihat</Btn>
+          <button className="btn-ghost w-full text-sm" onClick={() => { markRead({}); setDigest(false) }}><CheckCheck size={16} /> Tandai semua sudah dibaca</button>
+          <p className="text-[11px] font-semibold text-muted text-center">Kabar yang belum dibuka akan tampil lagi saat kamu masuk berikutnya.</p>
+        </div>
+      </Modal>
 
       <Modal open={open} onClose={() => setOpen(false)} title="Kabar untuk kamu">
         {data.items.length === 0 ? (
@@ -124,7 +172,7 @@ export function NotifyProvider({ children }) {
         )}
       </Modal>
 
-      <Modal open={newsOpen} onClose={closeNews} title="Yang baru di Creative Request">
+      <Modal open={newsOpen && !digest} onClose={closeNews} title="Yang baru di Creative Request">
         <div className="space-y-3">
           {shown.map((e, i) => (
             <motion.div key={e.id} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring, delay: i * 0.06 }} className="rounded-xl border-2 border-ink p-3 bg-paper">

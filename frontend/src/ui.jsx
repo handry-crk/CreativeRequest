@@ -170,18 +170,19 @@ export function DeadlineRing({ daysLeft, overdue, atRisk, size = 40 }) {
 }
 
 // ------------------------------------------------------------ wadah
-export function Modal({ open, onClose, title, children, wide }) {
+export function Modal({ open, onClose, title, children, wide, locked }) {
+  // locked: tidak bisa ditutup lewat latar, Esc, atau tombol X; harus lewat tombol di dalamnya
   useEffect(() => {
     if (!open) return
-    const fn = (e) => e.key === 'Escape' && onClose?.()
+    const fn = (e) => e.key === 'Escape' && !locked && onClose?.()
     window.addEventListener('keydown', fn)
     return () => window.removeEventListener('keydown', fn)
-  }, [open, onClose])
+  }, [open, onClose, locked])
   return (
     <AnimatePresence>
       {open && (
         <motion.div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-brand-char/60 p-0 md:p-6"
-          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
+          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={locked ? undefined : onClose}>
           <motion.div
             role="dialog" aria-modal="true" aria-label={title}
             className={`card w-full ${wide ? 'md:max-w-3xl' : 'md:max-w-lg'} max-h-[92dvh] overflow-y-auto rounded-b-none md:rounded-b-2xl`}
@@ -190,7 +191,7 @@ export function Modal({ open, onClose, title, children, wide }) {
           >
             <div className="sticky top-0 bg-card z-10 flex items-center justify-between gap-3 px-4 py-3 border-b-2 border-ink">
               <h2 className="font-display font-extrabold text-lg">{title}</h2>
-              <button className="btn-ghost !min-h-[40px] !px-2" onClick={onClose} aria-label="Tutup"><X size={20} /></button>
+              {!locked && <button className="btn-ghost !min-h-[40px] !px-2" onClick={onClose} aria-label="Tutup"><X size={20} /></button>}
             </div>
             <div className="p-4">{children}</div>
           </motion.div>

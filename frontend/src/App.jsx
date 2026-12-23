@@ -2,11 +2,12 @@ import { lazy, Suspense } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { Toaster, toast } from 'sonner'
-import { BarChart3, Images, LayoutGrid, ListChecks, LogIn, MessageCircle, Palette, Plus, Presentation, Settings, UserRound } from 'lucide-react'
+import { BarChart3, Images, LayoutGrid, ListChecks, LogIn, MessageCircle, Palette, Plus, Presentation, Settings, Sparkles, UserRound } from 'lucide-react'
 import { api, copyText, useApp, useLoad, waReply } from './lib.jsx'
 import { Avatar, Btn, Empty, Mascot, Skeleton, spring } from './ui.jsx'
 import Login from './pages/Login.jsx'
-import { BellButton, NotifyProvider } from './Notify.jsx'
+import { BellButton, NotifyProvider, useNotify } from './Notify.jsx'
+import { PresenceBar, usePresence } from './Presence.jsx'
 import Queue from './pages/Queue.jsx'
 
 const Wizard = lazy(() => import('./pages/Wizard.jsx'))
@@ -19,6 +20,7 @@ const Gallery = lazyNamed('Gallery')
 const BrandKit = lazyNamed('BrandKit')
 const SettingsPage = lazyNamed('SettingsPage')
 const Profile = lazyNamed('Profile')
+const Updates = lazyNamed('Updates')
 
 const NAV = [
   { to: '/', label: 'Antrean', icon: LayoutGrid, end: true },
@@ -27,12 +29,15 @@ const NAV = [
   { to: '/dashboard', label: 'Dashboard', icon: BarChart3, auth: true },
   { to: '/direksi', label: 'Report Direksi', icon: Presentation, lead: true },
   { to: '/brand-kit', label: 'Brand Kit', icon: Palette },
+  { to: '/update', label: 'Update terbaru', icon: Sparkles, auth: true },
   { to: '/pengaturan', label: 'Pengaturan', icon: Settings, lead: true },
 ]
 
 function Shell({ children }) {
   const { user, isLead, isCreative, settings } = useApp()
   const nav = useNavigate()
+  const notify = useNotify()
+  const online = usePresence()
   const items = NAV.filter((n) => (!n.auth || user) && (!n.lead || isLead))
   const { data: allUsers } = useLoad(() => (user?.role === 'Admin' ? api('/users') : Promise.resolve([])), [user?.role])
   const pendingCount = (allUsers || []).filter((x) => x.approved === false).length
@@ -57,6 +62,7 @@ function Shell({ children }) {
             <NavLink key={n.to} to={n.to} end={n.end}
               className={({ isActive }) => `flex items-center gap-3 px-3 min-h-[44px] rounded-xl font-bold border-2 ${isActive ? 'bg-brand-cream text-brand-char border-ink shadow-pop-sm' : 'border-transparent hover:bg-white/15'}`}>
               <n.icon size={19} /> {n.label}
+              {n.to === '/update' && notify?.newsUnseen > 0 && <span className="ml-auto chip bg-brand-sun text-brand-char">{notify.newsUnseen} baru</span>}
               {n.to === '/pengaturan' && pendingCount > 0 && <span className="ml-auto chip bg-brand-sun text-brand-char">{pendingCount}</span>}
             </NavLink>
           ))}
@@ -90,10 +96,11 @@ function Shell({ children }) {
       {/* header mobile */}
       <header className="md:hidden sticky top-0 z-30 bg-brand text-white border-b-2 border-ink flex items-center justify-between px-4 h-14">
         <Link to="/" className="title-xl text-xl">Creative Request</Link>
-        {user ? <div className="flex items-center gap-1"><BellButton /><Link to="/profil" aria-label="Profil"><Avatar user={user} size={34} /></Link></div> : <Link to="/masuk" className="font-bold text-sm underline">Masuk</Link>}
+        {user ? <div className="flex items-center gap-0.5"><PresenceBar online={online} compact /><BellButton /><Link to="/profil" aria-label="Profil"><Avatar user={user} size={34} /></Link></div> : <Link to="/masuk" className="font-bold text-sm underline">Masuk</Link>}
       </header>
 
       <main className="flex-1 min-w-0 px-3 md:px-8 pt-4 md:pt-8 pb-28 md:pb-12 max-w-[1500px]">
+        <div className="hidden md:flex justify-end mb-3 -mt-3"><PresenceBar online={online} /></div>
         {settings?.mockDb && isLead && (
           <div role="alert" className="rounded-xl border-2 border-ink bg-brand text-white font-bold text-sm p-3 mb-4">Database sementara aktif: semua data hilang saat server restart. Isi MONGO_URL dan USE_MOCK_DB=false di Railway.</div>
         )}
@@ -185,6 +192,7 @@ export default function App() {
               <Route path="/direksi" element={<NeedAuth lead><Page><Direksi /></Page></NeedAuth>} />
               <Route path="/brand-kit" element={<Page><BrandKit /></Page>} />
               <Route path="/pengaturan" element={<NeedAuth lead><Page><SettingsPage /></Page></NeedAuth>} />
+              <Route path="/update" element={<NeedAuth><Page><Updates /></Page></NeedAuth>} />
               <Route path="/profil" element={<NeedAuth><Page><Profile /></Page></NeedAuth>} />
               <Route path="*" element={<Page><NotFound /></Page>} />
             </Routes>

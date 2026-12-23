@@ -505,6 +505,19 @@ res = call("POST", "/api/auth/login", {"login": "tidak.ada@citarasakuliner.com",
 check("Nama tak dikenal: pesan umum, tanpa membocorkan ada/tidaknya akun", res[0] == 400 and "atau PIN salah" in msg(res), res)
 check("Divisi lain melihat antrean setelah masuk, tetap tanpa isi brief", call("GET", "/api/queue", None, lia)[0] == 200 and "purpose" not in call("GET", "/api/queue", None, lia)[1]["cards"][0])
 
+print("Siapa yang online")
+check("Presence tanpa login ditolak", call("POST", "/api/presence", {"path": "/"})[0] == 401)
+call("POST", "/api/presence", {"path": "/"}, lia)
+call("POST", "/api/presence", {"path": f"/r/{rid}"}, raka)
+s, pr = call("POST", "/api/presence", {"path": "/ajukan/abc"}, agoy)
+lab = {o["name"]: o["label"] for o in pr["online"]}
+check("Daftar online memuat halaman tiap orang", lab.get("Lia T") == "Antrean" and lab.get("Raka T", "").startswith("Request CR-") and lab.get("Agoy T") == "Racik Brief (mengisi brief)", lab)
+check("Diri sendiri di urutan pertama dan ditandai", pr["online"][0]["me"] is True and pr["online"][0]["name"] == "Agoy T")
+check("Satu orang satu baris walau detak berulang", len(call("POST", "/api/presence", {"path": "/galeri"}, agoy)[1]["online"]) == len(pr["online"]))
+check("Daftar online tidak memuat email atau PIN", all("email" not in o and "pinHash" not in o for o in pr["online"]))
+call("DELETE", "/api/presence", None, lia)
+check("Keluar: hilang dari daftar online", "Lia T" not in [o["name"] for o in call("POST", "/api/presence", {"path": "/"}, agoy)[1]["online"]])
+
 print("Login")
 for i in range(4):
     call("POST", "/api/auth/login", {"userId": lia_id, "pin": "000000"})

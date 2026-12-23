@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'framer-motion'
 import { toast } from 'sonner'
@@ -586,6 +586,37 @@ function ChangelogAdmin() {
   )
 }
 
+// ============================================================ Update terbaru
+export function Updates() {
+  const notify = useNotify()
+  const { data } = useLoad(() => api('/changelog'))
+  const [fresh, setFresh] = useState(null)
+  useEffect(() => {
+    if (!data || fresh) return
+    setFresh(data.unseen) // tetap tandai "Baru" di kunjungan ini, lalu catat sudah dilihat
+    if (data.unseen.length) api('/changelog/seen', { method: 'POST' }).then(() => notify?.markNewsSeen()).catch(() => {})
+  }, [data]) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="max-w-3xl">
+      <PageTitle tone="bg-brand-sun" sub="Semua pembaruan fitur Creative Request, terbaru di atas.">Update terbaru</PageTitle>
+      {!data ? <Skeleton rows={3} /> : data.entries.length === 0 ? <Empty title="Belum ada info pembaruan." /> : (
+        <div className="space-y-3">
+          {data.entries.map((e, i) => (
+            <motion.div key={e.id} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring, delay: Math.min(i, 10) * 0.04 }} className="card p-4">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="sticker bg-brand-sun text-brand-char"><Sparkles size={13} /> {fmtDate(e.date, { long: true })}</span>
+                {(fresh || []).includes(e.id) && <span className="chip bg-brand text-white">Baru</span>}
+              </div>
+              <h2 className="font-display font-extrabold text-xl mt-2">{e.title}</h2>
+              <ul className="list-disc pl-5 font-medium space-y-0.5 mt-1">{e.items.map((it) => <li key={it}>{it}</li>)}</ul>
+            </motion.div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ============================================================ Profil
 function Switch({ on, onChange, label, hint }) {
   return (
@@ -639,7 +670,7 @@ export function Profile() {
       <div className="flex gap-2 flex-wrap">
         {isCreative && <Btn onClick={async () => (await copyText(waReply(settings))) && toast.success('Balasan WA tersalin.')}><MessageCircle size={18} /> Salin balasan WA</Btn>}
         <Btn onClick={() => notify?.openPanel()}><Bell size={18} /> Kabar{notify?.unread ? ` (${notify.unread})` : ''}</Btn>
-        <Btn onClick={() => notify?.showNews()}><Sparkles size={18} /> Yang baru</Btn>
+        <Link to="/update" className="btn"><Sparkles size={18} /> Update terbaru{notify?.newsUnseen ? ` (${notify.newsUnseen} baru)` : ''}</Link>
         {isLead && <Btn data-crk-open="log"><History size={18} /> Log aktivitas</Btn>}
         <Btn onClick={() => { signOut(); nav('/masuk') }}><LogOut size={18} /> Keluar</Btn>
       </div>
