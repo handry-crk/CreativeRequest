@@ -487,7 +487,7 @@ export function SettingsPage() {
 
 const EMAIL_LABEL = {
   'brief-diterima': 'Brief diterima', 'brief-dikembalikan': 'Brief perlu dilengkapi', ditolak: 'Request ditolak',
-  'hasil-siap': 'Hasil siap direview', 'revisi-selesai': 'Revisi selesai dikerjakan', selesai: 'File final diserahkan', pengingat: 'Pengingat (menunggu review / belum dilengkapi)',
+  'hasil-siap': 'Hasil siap direview', 'revisi-selesai': 'Revisi selesai dikerjakan', selesai: 'File final diserahkan', pengingat: 'Pengingat (menunggu review / belum dilengkapi)', dibatalkan: 'Request dibatalkan',
 }
 
 function EmailAdmin() {

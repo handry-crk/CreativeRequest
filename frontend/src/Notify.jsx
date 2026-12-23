@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { toast } from 'sonner'
-import { AlarmClock, Bell, CheckCheck, Eye, Flame, Inbox, PartyPopper, Pencil, Play, Sparkles, ThumbsUp, Undo2 } from 'lucide-react'
+import { AlarmClock, Ban, Bell, Repeat, CheckCheck, Eye, Flame, Inbox, PartyPopper, Pencil, Play, Sparkles, ThumbsUp, Undo2 } from 'lucide-react'
 import { api, blip, fmtDate, fmtDateTime, useApp } from './lib.jsx'
 import { Btn, Mascot, Modal, spring } from './ui.jsx'
 
@@ -20,6 +20,8 @@ const KIND = {
   'brief-dikembalikan': { icon: Undo2, tone: 'bg-brand-tint' },
   ditolak: { icon: Undo2, tone: 'bg-ink/20' },
   pengingat: { icon: AlarmClock, tone: 'bg-brand-sun' },
+  dibatalkan: { icon: Ban, tone: 'bg-ink/20' },
+  dialihkan: { icon: Repeat, tone: 'bg-brand-cream' },
 }
 
 const Ctx = createContext(null)

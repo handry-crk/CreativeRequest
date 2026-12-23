@@ -567,10 +567,11 @@ def email_mode() -> str:
 
 
 # Kabar yang dikirim juga lewat email: progres request untuk pengaju.
-EMAIL_KINDS = {"brief-diterima", "brief-dikembalikan", "ditolak", "hasil-siap", "revisi-selesai", "selesai", "pengingat"}
+EMAIL_KINDS = {"brief-diterima", "brief-dikembalikan", "ditolak", "hasil-siap", "revisi-selesai", "selesai", "pengingat", "dibatalkan"}
 KIND_LABEL = {
     "brief-diterima": "Brief diterima", "brief-dikembalikan": "Perlu dilengkapi", "ditolak": "Ditolak",
     "hasil-siap": "Siap direview", "revisi-selesai": "Revisi selesai", "selesai": "Selesai", "pengingat": "Pengingat",
+    "dibatalkan": "Dibatalkan",
 }
 
 
@@ -592,7 +593,7 @@ def _tgl(v: Optional[str]) -> str:
 def build_email(title: str, body: str, r: dict, kind: str, name: str) -> tuple:
     link = f"{PUBLIC_BASE_URL.rstrip('/')}/r/{r.get('id')}" if PUBLIC_BASE_URL else ""
     steps = ["Diajukan", "Antre", "Dikerjakan", "Review", "Selesai"]
-    at = {"brief-diterima": 1, "brief-dikembalikan": 0, "ditolak": 0, "hasil-siap": 3, "revisi-selesai": 3, "selesai": 4, "pengingat": None}.get(kind)
+    at = {"brief-diterima": 1, "brief-dikembalikan": 0, "ditolak": 0, "hasil-siap": 3, "revisi-selesai": 3, "selesai": 4, "pengingat": None, "dibatalkan": 0}.get(kind)
     if at is None:
         at = {S_SUBMITTED: 0, S_INCOMPLETE: 0, S_QUEUE: 1, S_WORK: 2, S_REVISION: 2, S_INTERNAL: 2, S_REVIEW: 3, S_APPROVED: 3, S_DONE: 4}.get(r.get("status"), 0)
     track = "".join(
@@ -737,18 +738,19 @@ REMIND_REVIEW_DAYS = 2      # hasil menunggu review pengaju
 REMIND_INCOMPLETE_DAYS = 1  # brief dikembalikan belum dilengkapi
 REMIND_CHECK_DAYS = 1       # brief menunggu dicek Creative Lead
 REMIND_HANDOVER_DAYS = 1    # hasil disetujui, file final belum diserahkan desainer
+REMIND_URGENT_DAYS = 1      # request urgent menunggu persetujuan Manager / Creative Lead
 
 
 async def run_reminders(as_of: Optional[date] = None) -> dict:
     """Pengingat untuk request yang menunggu seseorang. Paling banyak satu kali per hari kerja per request."""
     st = await get_settings()
     today = as_of or today_wib()
-    sent = {"review": 0, "lengkapi": 0, "cek-brief": 0, "serah-terima": 0}
+    sent = {"review": 0, "lengkapi": 0, "cek-brief": 0, "serah-terima": 0, "urgent": 0, "deadline": 0}
     if not is_workday(today, st):
         return {"sent": sent, "note": "Bukan hari kerja."}
     leads = None
     handover: Dict[str, List[tuple]] = {}  # per desainer, supaya satu orang dapat satu kabar walau request-nya banyak
-    async for r in db.requests.find({"status": {"$in": [S_REVIEW, S_INCOMPLETE, S_SUBMITTED, S_APPROVED]}}):
+    async for r in db.requests.find({"status": {"$in": [S_REVIEW, S_INCOMPLETE, S_SUBMITTED, S_APPROVED, S_URGENT]}}):
         clean(r)
         try:
             since = datetime.fromisoformat(r.get("statusSince") or r["updatedAt"]).astimezone(WIB).date()
@@ -773,6 +775,13 @@ async def run_reminders(as_of: Optional[date] = None) -> dict:
             await notify_many(leads, "pengingat", "Brief menunggu dicek",
                               f"{title} dari {r.get('division')} sudah {waited} hari kerja menunggu cek brief.", r, SYSTEM)
             sent["cek-brief"] += 1
+        elif r["status"] == S_URGENT and waited >= REMIND_URGENT_DAYS:
+            ap = r.get("urgentApproval") or {}
+            ids = ([] if ap.get("managerAt") else await manager_ids(r.get("division"))) + ([] if ap.get("leadAt") else await lead_ids())
+            late = " Tanggal dibutuhkan sudah lewat." if (r.get("neededDate") or "9999") < today.isoformat() else ""
+            await notify_many(ids, "pengingat", "Request urgent masih menunggu persetujuan kamu",
+                              f"{title} dari {r.get('division')}, butuh {_tgl(r.get('neededDate'))}, sudah {waited} hari kerja menunggu.{late} Setujui atau tolak.", r, SYSTEM)
+            sent["urgent"] += 1
         elif r["status"] == S_APPROVED and waited >= REMIND_HANDOVER_DAYS:
             handover.setdefault(r.get("designerId") or "", []).append((waited, r))
             continue  # dikirim dan ditandai di bawah
@@ -793,6 +802,45 @@ async def run_reminders(as_of: Optional[date] = None) -> dict:
         await notify_many([did] if active else await lead_ids(), "pengingat", title, body, r, SYSTEM)
         sent["serah-terima"] += len(rows)
         await db.requests.update_many({"id": {"$in": [x["id"] for _, x in rows]}}, {"$set": {f"remind.{S_APPROVED}": today.isoformat()}})
+    # Deadline di tangan desainer: lewat deadline, deadline hari ini/hari kerja berikutnya, atau draft pertama terlambat.
+    LABEL = {0: "lewat deadline", 1: "deadline hari ini", 2: "deadline hari kerja berikutnya", 3: "draft pertama terlambat"}
+    due: Dict[str, List[tuple]] = {}
+    async for r in db.requests.find({"status": {"$in": [S_QUEUE, S_WORK, S_REVISION]}}):
+        clean(r)
+        if (r.get("remind") or {}).get("deadline") == today.isoformat() or not r.get("deadlineFinal"):
+            continue
+        try:
+            dl = date.fromisoformat(r["deadlineFinal"])
+            draft = date.fromisoformat(r["deadlineDraft"]) if r.get("deadlineDraft") else None
+        except ValueError:
+            continue
+        if today > dl:
+            rank = 0
+        elif dl == today:
+            rank = 1
+        elif workdays_between(today, dl, st) <= 1:
+            rank = 2
+        elif draft and today > draft and r["status"] in (S_QUEUE, S_WORK) and not r.get("previewUrls"):
+            rank = 3
+        else:
+            continue
+        due.setdefault(r.get("designerId") or "", []).append((rank, r["deadlineFinal"], r))
+    for did, rows in due.items():
+        rows.sort(key=lambda x: (x[0], x[1]))
+        rank, _, r = rows[0]
+        if len(rows) == 1:
+            title = LABEL[rank][0].upper() + LABEL[rank][1:]
+            body = f'"{r.get("title")}" masih berstatus {r["status"]}. Deadline final {_tgl(r["deadlineFinal"])}.' + \
+                   (" Kabari pengaju dan Creative Lead bila perlu tambahan waktu." if rank == 0 else "")
+        else:
+            counts = ", ".join(f"{n} {LABEL[k]}" for k in sorted(LABEL) if (n := sum(1 for x in rows if x[0] == k)))
+            title = f"{len(rows)} request perlu perhatian"
+            names = ", ".join(f'"{x[2].get("title")}"' for x in rows[:3]) + (f", dan {len(rows) - 3} lainnya" if len(rows) > 3 else "")
+            body = f"{counts}: {names}."
+        active = did and await db.users.find_one({"id": did, "active": True})
+        await notify_many([did] if active else await lead_ids(), "pengingat", title, body, r, SYSTEM)
+        sent["deadline"] += len(rows)
+        await db.requests.update_many({"id": {"$in": [x[2]["id"] for x in rows]}}, {"$set": {"remind.deadline": today.isoformat()}})
     return {"sent": sent, "asOf": today.isoformat()}
 
 
@@ -826,6 +874,11 @@ CHANGELOG_SEED = [
      "items": ["Batas minimal pengajuan sekarang dihitung Senin–Jumat. Sabtu tidak lagi dihitung hari kerja.",
                "Lama pengerjaan di Dashboard dihitung dalam jam kerja.",
                "Pekerjaan yang dikirim di luar jam kerja dicatat sebagai lembur."]},
+    {"id": "2026-12-23-zkabar-lengkap", "date": "2026-12-23", "title": "Ganti desainer, kabar pembatalan, dan pengingat deadline",
+     "items": ["Creative Lead bisa mengganti desainer pada request yang sedang berjalan.",
+               "Pengaju dan desainer dikabari bila request dibatalkan.",
+               "Desainer diingatkan saat deadline sudah dekat, lewat, atau draft pertama terlambat.",
+               "Request urgent yang belum disetujui diingatkan tiap hari kerja."]},
     {"id": "2026-12-23-serah-terima", "date": "2026-12-23", "title": "Pengingat serah terima file",
      "items": ["Desainer diingatkan lewat lonceng bila hasil sudah disetujui tetapi file final belum diserahkan setelah 1 hari kerja.",
                "Bila ada beberapa request, kabarnya digabung jadi satu."]},
@@ -1021,6 +1074,12 @@ async def update_user(uid: str, body: Dict[str, Any] = Body(...), u: dict = Depe
         if body["division"] not in [d["name"] for d in st["divisions"]]:
             err(400, "Divisi tidak dikenal.")
         upd["division"] = body["division"]
+    leaving = ("active" in body and not body["active"] and target.get("active")) or \
+              ("role" in body and body["role"] not in ("Designer", "Creative Lead") and target["role"] in ("Designer", "Creative Lead"))
+    if leaving:
+        held = await db.requests.count_documents({"designerId": uid, "status": {"$in": list(ACTIVE_FOR_DESIGNER | {S_APPROVED})}})
+        if held:
+            err(400, f"{target['name']} masih memegang {held} request berjalan. Ganti desainernya dulu dari halaman tiap request.")
     if "active" in body:
         upd["active"] = bool(body["active"])
     new_name = None
@@ -1394,7 +1453,13 @@ async def to_internal_review(rid: str, body: Dict[str, Any] = Body(...), u: dict
     for n in r.get("revisionNotes", []):
         n["resolved"] = True
     set_status(r, u, S_INTERNAL, "Hasil dikirim ke review internal")
-    await notify_many(await lead_ids(), "review-internal", "Hasil menunggu review internal",
+    reviewers = [i for i in await lead_ids() if i not in (r.get("designerId"), u["id"])]
+    if not reviewers and u["id"] == r.get("designerId"):
+        # Pembuatnya Creative Lead sendiri: minta desainer lain (atau Admin) yang mereview.
+        reviewers = [x["id"] async for x in db.users.find({"role": "Designer", "active": True}) if x["id"] != u["id"] and x.get("approved") is not False]
+        if not reviewers:
+            reviewers = [x["id"] async for x in db.users.find({"role": "Admin", "active": True}) if x["id"] != u["id"]]
+    await notify_many(reviewers, "review-internal", "Hasil menunggu review internal",
                       f"\"{r.get('title')}\" dari {r.get('designerName')} siap dicek sebelum dikirim ke pengaju.", r, u)
     await save_request(r)
     return full(r, await get_settings())
@@ -1528,8 +1593,45 @@ async def cancel(rid: str, body: Dict[str, Any] = Body(default={}), u: dict = De
             err(403, "Hanya pengaju atau Creative Lead yang dapat membatalkan.")
         if r["status"] not in (S_DRAFT, S_URGENT, S_SUBMITTED, S_INCOMPLETE, S_QUEUE):
             err(400, "Request sudah dikerjakan. Hubungi Creative Lead untuk membatalkan.")
-    set_status(r, u, S_CANCELLED, "Dibatalkan", body.get("note", ""))
+    prev = r["status"]
+    note = str(body.get("note") or "").strip()[:300]
+    set_status(r, u, S_CANCELLED, "Dibatalkan", note)
     await save_request(r)
+    if prev != S_DRAFT:
+        text = f"\"{r.get('title')}\" dibatalkan oleh {u['name']}." + (f" Alasan: {note}" if note else "")
+        await notify(r.get("requesterId"), "dibatalkan", "Request dibatalkan", text, r, u)
+        if r.get("designerId") != r.get("requesterId"):
+            await notify(r.get("designerId"), "dibatalkan", "Request dibatalkan, tidak perlu dilanjutkan", text, r, u)
+    return full(r, await get_settings())
+
+
+@app.post("/api/requests/{rid}/reassign")
+async def reassign(rid: str, body: Dict[str, Any] = Body(...), u: dict = Depends(current_user)):
+    """Ganti desainer pada request yang sedang berjalan (Creative Lead/Admin)."""
+    require_roles(u, LEAD_ROLES, "Desainer diganti oleh Creative Lead.")
+    r = await load_request(rid)
+    if r["status"] not in ACTIVE_FOR_DESIGNER | {S_APPROVED}:
+        err(400, "Desainer hanya bisa diganti pada request yang sedang berjalan.")
+    d = clean(await db.users.find_one({"id": body.get("designerId"), "active": True}))
+    if not d or d["role"] not in ("Designer", "Creative Lead") or d.get("approved") is False:
+        err(400, "Pilih desainer yang aktif.")
+    if d["id"] == r.get("designerId"):
+        err(400, f"Request ini sudah dipegang {d['name']}.")
+    load = await designer_load(d["id"])
+    if load >= d.get("capacity", 5) and not body.get("confirm"):
+        err(409, f"{d['name']} sudah memegang {load} dari {d.get('capacity', 5)} request. Tetap alihkan?", needsConfirm=True)
+    old_id, old_name = r.get("designerId"), r.get("designerName") or "-"
+    reason = str(body.get("note") or "").strip()[:200]
+    r.update({"designerId": d["id"], "designerName": d["name"]})
+    if r.get("makerId"):
+        r["makerId"] = d["id"]
+    add_log(r, u, "Desainer diganti", note=f"{old_name} → {d['name']}" + (f". {reason}" if reason else ""))
+    await save_request(r)
+    title = f"\"{r.get('title')}\""
+    await notify(d["id"], "ditugaskan", "Request dialihkan ke kamu",
+                 f"{title} (status {r['status']}) sebelumnya dipegang {old_name}. Deadline final {_tgl(r.get('deadlineFinal'))}.", r, u)
+    await notify(old_id, "dialihkan", "Request dialihkan ke desainer lain", f"{title} sekarang dipegang {d['name']}.", r, u)
+    await notify(r.get("requesterId"), "dialihkan", "Desainer diganti", f"{title} sekarang dikerjakan {d['name']}.", r, u)
     return full(r, await get_settings())
 
 

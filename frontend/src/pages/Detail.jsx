@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { toast } from 'sonner'
-import { ArrowLeft, Check, Copy, CopyPlus, ExternalLink, Flame, Link2, PartyPopper, Pencil, Play, Send, ThumbsUp, Undo2, Upload, XCircle } from 'lucide-react'
+import { ArrowLeft, Check, Copy, CopyPlus, ExternalLink, Flame, Link2, PartyPopper, Pencil, Play, Repeat, Send, ThumbsUp, Undo2, Upload, XCircle } from 'lucide-react'
 import { useNotify } from '../Notify.jsx'
 import { api, blip, celebrate, copyText, fileUrl, safeHref, fmtDate, fmtDateTime, uploadImage, useApp, useLoad } from '../lib.jsx'
 import { Avatar, Btn, DeadlineRing, DivisionChip, Empty, ErrorBox, Field, Lives, Mascot, Modal, Skeleton, StatusChip, UrgentFlame, spring } from '../ui.jsx'
@@ -102,6 +102,17 @@ export default function Detail() {
   const [reveal, setReveal] = useState(false)
   const [confirmAssign, setConfirmAssign] = useState(null)
   const [cancelOpen, setCancelOpen] = useState(false)
+  const [cancelNote, setCancelNote] = useState('')
+  const [re, setRe] = useState(null) // ganti desainer: { note, confirm: {d, message}, error }
+  const reassign = async (d, confirm) => {
+    try {
+      const next = await api(`/requests/${id}/reassign`, { method: 'POST', body: { designerId: d.id, note: re?.note || '', confirm } })
+      setData(next); setRe(null); toast.success(`Dialihkan ke ${d.name}. Desainer lama, desainer baru, dan pengaju sudah dikabari.`)
+    } catch (e) {
+      if (e.needsConfirm) setRe((s) => ({ ...s, confirm: { d, message: e.message }, error: null }))
+      else setRe((s) => ({ ...s, confirm: null, error: e }))
+    }
+  }
 
   // form state
   const [bc, setBc] = useState({ ok: {}, note: '', priority: 'Normal', designerId: '' })
@@ -181,6 +192,9 @@ export default function Detail() {
           </div>
         </div>
         {r.designerName && <div className="mt-3 inline-flex items-center gap-2 bg-card text-ink border-2 border-ink rounded-full pl-1 pr-3 py-1 text-sm font-bold"><Avatar name={r.designerName} size={24} /> Desainer: {r.designerName}</div>}
+        {r.designerName && isLead && ['Antre', 'Dikerjakan', 'Revisi', 'Review Internal', 'Review Requester', 'Disetujui'].includes(r.status) && (
+          <button onClick={() => setRe({ note: '' })} className="mt-3 ml-2 inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-full border-2 border-ink bg-card text-ink text-sm font-bold align-middle"><Repeat size={15} /> Ganti desainer</button>
+        )}
         <div className="checker absolute bottom-0 inset-x-0 h-2.5 border-t-2 border-ink" />
       </div>
 
@@ -455,11 +469,39 @@ export default function Detail() {
         </div>
       </Modal>
 
+      <Modal open={!!re} onClose={() => setRe(null)} title="Ganti desainer">
+        {re && (re.confirm ? (
+          <>
+            <p className="font-semibold">{re.confirm.message}</p>
+            <div className="flex gap-2 mt-4">
+              <Btn className="flex-1" onClick={() => setRe((s) => ({ ...s, confirm: null }))}>Pilih yang lain</Btn>
+              <Btn kind="primary" className="flex-1" onClick={() => reassign(re.confirm.d, true)}>Tetap alihkan</Btn>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-sm font-semibold text-muted mb-2">Sekarang dipegang {r.designerName}. Status dan deadline tidak berubah.</p>
+            <Field label="Alasan (opsional)"><input className="input" maxLength={200} value={re.note} onChange={(e) => setRe((s) => ({ ...s, note: e.target.value }))} /></Field>
+            <div className="space-y-1.5 mt-3">
+              {designers.filter((d) => d.id !== r.designerId).map((d) => (
+                <button key={d.id} onClick={() => reassign(d, false)} className="w-full text-left rounded-xl border-2 border-ink p-2.5 bg-card flex items-center justify-between gap-2 font-bold text-sm min-h-[48px]">
+                  <span className="flex items-center gap-2 min-w-0"><Avatar user={d} size={26} /><span className="truncate">{d.name}</span><span className="chip bg-ink/5">{d.specialty}</span></span>
+                  <span className="shrink-0">{d.activeCount || 0}/{d.capacity}</span>
+                </button>
+              ))}
+              {designers.filter((d) => d.id !== r.designerId).length === 0 && <p className="font-semibold text-brand text-sm">Belum ada desainer lain yang aktif.</p>}
+            </div>
+            <div className="mt-3"><ErrorBox error={re.error} /></div>
+          </>
+        ))}
+      </Modal>
+
       <Modal open={cancelOpen} onClose={() => setCancelOpen(false)} title="Batalkan request ini?">
-        <p className="font-semibold">Request yang dibatalkan tidak bisa dilanjutkan lagi.</p>
+        <p className="font-semibold">Request yang dibatalkan tidak bisa dilanjutkan lagi.{r.designerName ? ` ${r.designerName} dan pengaju akan dikabari.` : ''}</p>
+        <Field label="Alasan (ikut dikirim di kabar)"><textarea className="input mt-1" rows={2} maxLength={300} value={cancelNote} onChange={(e) => setCancelNote(e.target.value)} /></Field>
         <div className="flex gap-2 mt-4">
           <Btn className="flex-1" onClick={() => setCancelOpen(false)}>Tidak jadi</Btn>
-          <Btn kind="primary" className="flex-1" onClick={async () => { setCancelOpen(false); await act('cancel'); reload() }}>Ya, batalkan</Btn>
+          <Btn kind="primary" className="flex-1" onClick={async () => { setCancelOpen(false); await act('cancel', { note: cancelNote }); reload() }}>Ya, batalkan</Btn>
         </div>
       </Modal>
     </div>

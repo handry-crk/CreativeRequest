@@ -264,7 +264,7 @@ for _ in range(3):
         future += timedelta(days=1)
 check("Pengingat hanya bisa dijalankan Admin", call("POST", "/api/jobs/reminders/run", {}, agoy)[0] == 403)
 s, x = call("POST", "/api/jobs/reminders/run", {}, admin)
-check("Hari ini belum ada yang perlu diingatkan", s == 200 and sum(x["sent"].values()) == 0, x)
+check("Hari ini: hanya pengingat deadline untuk request urgent yang jatuh tempo hari kerja berikutnya", s == 200 and x["sent"]["deadline"] == 1 and sum(x["sent"].values()) == 1, x)
 s, x = call("POST", "/api/jobs/reminders/run", {"asOf": future.isoformat()}, admin)
 check("3 hari kerja kemudian: pengaju diingatkan review hasil", x["sent"]["review"] == 1, x)
 n = call("GET", "/api/notifications", None, tari)[1]
@@ -280,6 +280,58 @@ check("Hari Minggu tidak ada pengingat", sum(x["sent"].values()) == 0, x)
 res = call("POST", f"/api/requests/{rid}/request-revision", {"text": "Revisi 3"}, tari)
 check("Revisi ke-3 ditolak", res[0] == 400 and "Nyawa revisi habis" in msg(res), res)
 
+print("Batal, ganti desainer, pengingat deadline")
+def fresh(title, **kw):
+    s, x = call("POST", "/api/requests", {**BRIEF, "title": title, **kw}, tari)
+    s, x = call("POST", f"/api/requests/{x['id']}/submit", None, tari)
+    return x["id"]
+def titles(tok):
+    return [n["title"] for n in call("GET", "/api/notifications", None, tok)[1]["items"] if not n["read"]]
+for tk in (tari, dina, raka, agoy, budi, admin):
+    call("POST", "/api/notifications/read", {}, tk)
+c1 = fresh("Batal Uji")
+call("POST", f"/api/requests/{c1}/check-brief", {"decision": "terima", "checked": CHECKED, "priority": "Normal", "designerId": raka_id}, agoy)
+call("POST", f"/api/requests/{c1}/start", None, raka)
+call("POST", "/api/notifications/read", {}, tari); call("POST", "/api/notifications/read", {}, raka)
+check("Requester tidak bisa mengganti desainer", call("POST", f"/api/requests/{c1}/reassign", {"designerId": dina_id}, tari)[0] == 403)
+check("Ganti ke desainer yang sama ditolak", call("POST", f"/api/requests/{c1}/reassign", {"designerId": raka_id}, agoy)[0] == 400)
+check("Ganti ke bukan desainer ditolak", call("POST", f"/api/requests/{c1}/reassign", {"designerId": tari_id}, agoy)[0] == 400)
+res = call("POST", f"/api/requests/{c1}/reassign", {"designerId": dina_id}, agoy)
+check("Ganti ke desainer penuh -> peringatan 409", res[0] == 409 and res[1]["detail"].get("needsConfirm"), res)
+s, x = call("POST", f"/api/requests/{c1}/reassign", {"designerId": dina_id, "confirm": True, "note": "Raka cuti"}, agoy)
+check("Desainer diganti, status tetap", s == 200 and x["designerName"] == "Dina T" and x["status"] == "Dikerjakan" and x["log"][-1]["action"] == "Desainer diganti", x.get("designerName"))
+check("Desainer baru, lama, dan pengaju dikabari", titles(dina) == ["Request dialihkan ke kamu"] and titles(raka) == ["Request dialihkan ke desainer lain"] and titles(tari) == ["Desainer diganti"], (titles(dina), titles(raka), titles(tari)))
+check("Desainer lama tidak bisa lagi mengirim hasil", call("POST", f"/api/requests/{c1}/to-internal-review", {"previewUrl": "https://x.id/a.png"}, raka)[0] == 403)
+check("Desainer yang memegang request tidak bisa dinonaktifkan", call("PUT", f"/api/users/{dina_id}", {"active": False}, admin)[0] == 400)
+check("Desainer yang memegang request tidak bisa dijadikan Requester", call("PUT", f"/api/users/{dina_id}", {"role": "Requester"}, admin)[0] == 400)
+for tk in (tari, dina, raka):
+    call("POST", "/api/notifications/read", {}, tk)
+s, x = call("POST", "/api/jobs/reminders/run", {"asOf": BRIEF["neededDate"]}, admin)
+check("Hari deadline: desainer diingatkan (2 request digabung)", x["sent"]["deadline"] == 2 and titles(dina) == ["2 request perlu perhatian"], (x, titles(dina)))
+s, x = call("POST", "/api/jobs/reminders/run", {"asOf": BRIEF["neededDate"]}, admin)
+check("Pengingat deadline tidak dobel di hari yang sama", x["sent"]["deadline"] == 0, x)
+call("POST", "/api/notifications/read", {}, dina); call("POST", "/api/notifications/read", {}, tari)
+s, x = call("POST", f"/api/requests/{c1}/cancel", {"note": "Promo ditunda"}, agoy)
+check("Lead membatalkan: pengaju dan desainer dikabari dengan alasan", titles(tari) == ["Request dibatalkan"] and titles(dina) == ["Request dibatalkan, tidak perlu dilanjutkan"] and "Promo ditunda" in call("GET", "/api/notifications", None, dina)[1]["items"][0]["body"], (titles(tari), titles(dina)))
+check("Request batal tidak bisa diganti desainernya", call("POST", f"/api/requests/{c1}/reassign", {"designerId": raka_id}, agoy)[0] == 400)
+c2 = fresh("Batal Pengaju")
+call("POST", f"/api/requests/{c2}/check-brief", {"decision": "terima", "checked": CHECKED, "priority": "Normal", "designerId": raka_id}, agoy)
+call("POST", "/api/notifications/read", {}, raka); call("POST", "/api/notifications/read", {}, tari)
+call("POST", f"/api/requests/{c2}/cancel", {}, tari)
+check("Pengaju membatalkan saat Antre: desainer dikabari, pengaju tidak", titles(raka) == ["Request dibatalkan, tidak perlu dilanjutkan"] and titles(tari) == [], (titles(raka), titles(tari)))
+c3 = fresh("Urgent Lama", neededDate=workday_plus(1), urgentReason="x")
+for tk in (budi, agoy, admin):
+    call("POST", "/api/notifications/read", {}, tk)
+s, x = call("POST", "/api/jobs/reminders/run", {"asOf": workday_plus(1)}, admin)
+check("Urgent belum disetujui: Manager, Admin, dan Lead diingatkan", x["sent"]["urgent"] == 1 and all("Request urgent masih menunggu persetujuan kamu" in titles(tk) for tk in (budi, agoy, admin)), x)
+call("POST", f"/api/requests/{c3}/approve-urgent", {}, budi)
+call("POST", "/api/notifications/read", {}, budi); call("POST", "/api/notifications/read", {}, agoy)
+s, x = call("POST", "/api/jobs/reminders/run", {"asOf": workday_plus(2)}, admin)
+check("Setelah Manager setuju: hanya Creative Lead yang diingatkan lagi", "Request urgent masih menunggu persetujuan kamu" in titles(agoy) and titles(budi) == [], (titles(agoy), titles(budi)))
+call("POST", f"/api/requests/{c3}/cancel", {}, tari)
+for tk in (tari, dina, raka, agoy, budi, admin):
+    call("POST", "/api/notifications/read", {}, tk)
+
 print("Serah terima")
 res = call("POST", f"/api/requests/{rid}/finish", {}, dina)
 check("Selesai sebelum disetujui ditolak", res[0] == 400, res)
@@ -289,8 +341,8 @@ s, x = call("POST", "/api/jobs/reminders/run", {}, admin)
 check("Hari disetujui: desainer belum diingatkan serah terima", x["sent"].get("serah-terima", 0) == 0, x)
 s, x = call("POST", "/api/jobs/reminders/run", {"asOf": workday_plus(1)}, admin)
 check("1 hari kerja kemudian: desainer diingatkan serah terima", x["sent"]["serah-terima"] == 1, x)
-hn = call("GET", "/api/notifications", None, dina)[1]["items"][0]
-check("Pengingat serah terima muncul di lonceng desainer", hn["kind"] == "pengingat" and hn["title"] == "File final belum diserahkan" and hn["requestId"] == rid, hn)
+hn = [n for n in call("GET", "/api/notifications", None, dina)[1]["items"] if n["title"] == "File final belum diserahkan"]
+check("Pengingat serah terima muncul di lonceng desainer", len(hn) == 1 and hn[0]["kind"] == "pengingat" and hn[0]["requestId"] == rid, hn)
 check("Pengaju tidak menerima pengingat serah terima", not any(n["title"] == "File final belum diserahkan" for n in call("GET", "/api/notifications", None, tari)[1]["items"]))
 s, x = call("POST", "/api/jobs/reminders/run", {"asOf": workday_plus(1)}, admin)
 check("Pengingat serah terima tidak dobel di hari yang sama", x["sent"]["serah-terima"] == 0, x)
@@ -332,7 +384,7 @@ s, d = call("GET", "/api/dashboard", None, agoy)
 ops = [p for p in d["perDivision"] if p["division"] == "Operasional"][0]
 extra = 1 if date.today().isoweekday() < 6 else 0  # request "Hari ini" yang dibatalkan ikut terhitung
 check("Dashboard: hitungan Operasional (total, urgent, brief dikembalikan, tepat waktu)",
-      ops["total"] == 2 + extra and round(ops["urgentPct"] * ops["total"] / 100) == 1 and round(ops["returnedPct"] * ops["total"] / 100) == 1 and d["totals"]["onTimePct"] == 100.0, ops)
+      ops["total"] == 5 + extra and round(ops["urgentPct"] * ops["total"] / 100) == 2 and round(ops["returnedPct"] * ops["total"] / 100) == 1 and d["totals"]["onTimePct"] == 100.0, ops)
 
 print("Jam kerja")
 wm = lambda a, b: call("GET", f"/api/workhours?frm={a}&to={b}", None, agoy)[1]
