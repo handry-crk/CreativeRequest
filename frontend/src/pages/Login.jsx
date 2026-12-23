@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Eye } from 'lucide-react'
-import { api, useApp, useLoad } from '../lib.jsx'
+import { api, useApp } from '../lib.jsx'
 import { Btn, ErrorBox, Field, Mascot, Scribble, spring } from '../ui.jsx'
 
 const EMOJIS = ['🙂', '😎', '🤩', '🧑‍🎨', '🧑‍💻', '🧑‍🍳', '🦊', '🐯', '🐼', '🌶️', '🧀', '🔥']
@@ -19,25 +18,25 @@ function PinInput({ value, onChange, autoFocus }) {
 }
 
 export default function Login() {
-  const { signIn, enterGuest, settings } = useApp()
+  const { signIn, settings } = useApp()
   const nav = useNavigate()
   const loc = useLocation()
-  const { data: names } = useLoad(() => api('/auth/names'))
   const [mode, setMode] = useState('masuk')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [pending, setPending] = useState(false)
-  const [f, setF] = useState({ userId: '', pin: '', name: '', division: '', jobTitle: '', email: '', emoji: EMOJIS[0], color: COLORS[0] })
+  const [f, setF] = useState({ login: localStorage.getItem('cr_last_login') || '', pin: '', name: '', division: '', jobTitle: '', email: '', emoji: EMOJIS[0], color: COLORS[0] })
   const set = (k) => (e) => setF((s) => ({ ...s, [k]: e?.target ? e.target.value : e }))
 
   const domains = settings.emailDomains || []
   const emailBad = mode === 'daftar' && f.email.includes('@') && domains.length > 0 && !domains.includes(f.email.trim().toLowerCase().split('@').pop())
-  const done = (res) => { signIn(res); nav(loc.state?.from || '/', { replace: true }) }
+  // setelah masuk, kembali ke halaman yang tadi dituju (mis. tautan "Buka request" dari email)
+  const done = (res) => { signIn(res); nav(loc.state?.from || (loc.pathname !== '/masuk' ? loc.pathname + loc.search : '/'), { replace: true }) }
   const submit = async (e) => {
     e.preventDefault()
     setBusy(true); setError(null)
     try {
-      if (mode === 'masuk') done(await api('/auth/login', { method: 'POST', body: { userId: f.userId, pin: f.pin } }))
+      if (mode === 'masuk') { const res = await api('/auth/login', { method: 'POST', body: { login: f.login, pin: f.pin } }); localStorage.setItem('cr_last_login', f.login.trim()); done(res) }
       else {
         await api('/auth/register', { method: 'POST', body: { name: f.name, division: f.division, jobTitle: f.jobTitle, email: f.email, pin: f.pin, avatar: { color: f.color, emoji: f.emoji } } })
         setPending(true)
@@ -92,11 +91,8 @@ export default function Login() {
             <motion.form key={mode} onSubmit={submit} className="card p-5 space-y-4" initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -30 }} transition={{ duration: 0.2 }}>
               {mode === 'masuk' ? (
                 <>
-                  <Field label="Nama">
-                    <select className="input" value={f.userId} onChange={set('userId')} required>
-                      <option value="">Pilih nama…</option>
-                      {(names || []).map((n) => <option key={n.id} value={n.id}>{n.name} · {n.division}</option>)}
-                    </select>
+                  <Field label="Email kantor atau nama" hint="Sama seperti saat daftar. Perangkat ini mengingatnya untuk masuk berikutnya.">
+                    <input className="input" name="username" autoComplete="username" autoCapitalize="none" value={f.login} onChange={set('login')} required autoFocus={!f.login} />
                   </Field>
                   <Field label="PIN"><PinInput value={f.pin} onChange={set('pin')} /></Field>
                 </>
@@ -128,10 +124,10 @@ export default function Login() {
                 </>
               )}
               <ErrorBox error={error} />
-              <Btn kind="primary" className="w-full !min-h-[52px] font-display text-lg" disabled={busy || f.pin.length !== 6 || emailBad}>{busy ? 'Sebentar…' : mode === 'masuk' ? 'Masuk' : 'Daftar & masuk'}</Btn>
+              <Btn kind="primary" className="w-full !min-h-[52px] font-display text-lg" disabled={busy || f.pin.length !== 6 || emailBad || (mode === 'masuk' && !f.login.trim())}>{busy ? 'Sebentar…' : mode === 'masuk' ? 'Masuk' : 'Daftar & masuk'}</Btn>
             </motion.form>
           </AnimatePresence>}
-          <button onClick={() => { enterGuest(); nav('/') }} className="btn-ghost w-full mt-3"><Eye size={18} /> Lihat saja (tanpa masuk)</button>
+          <p className="text-center text-sm font-semibold text-muted mt-3">Lupa PIN? Minta Admin mereset di Pengaturan.</p>
         </div>
       </div>
     </div>

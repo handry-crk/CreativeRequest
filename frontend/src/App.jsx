@@ -163,7 +163,7 @@ export default function App() {
   if (!settings) {
     return <Empty mood="panik" title="Server belum bisa dihubungi."><Btn kind="primary" onClick={() => window.location.reload()}>Coba lagi</Btn></Empty>
   }
-  const needLogin = !user && !guest
+  const needLogin = !user // mode "Lihat saja" dihapus: semua halaman wajib masuk
   return (
     <MotionConfig reducedMotion={reduce ? 'always' : 'user'} transition={spring}>
       <Toaster position="top-center" richColors toastOptions={{ style: { border: '2px solid #1F1A1A', borderRadius: 14, fontFamily: '"Plus Jakarta Sans", sans-serif', fontWeight: 600 } }} />

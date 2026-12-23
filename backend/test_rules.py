@@ -70,7 +70,9 @@ BRIEF = {
     "outputs": [{"name": "Feed", "size": "1080x1350", "unit": "px", "fileFormat": "png"}],
 }
 
-names = call("GET", "/api/auth/names")[1]
+s0, adm = call("POST", "/api/auth/login", {"login": "admin", "pin": ADMIN_PIN})
+assert s0 == 200, adm
+names = call("GET", "/api/auth/names", None, adm["token"])[1]
 admin_id = [n for n in names if n["name"] == "Admin"][0]["id"]
 admin = call("POST", "/api/auth/login", {"userId": admin_id, "pin": ADMIN_PIN})[1]["token"]
 
@@ -96,7 +98,7 @@ check("Domain mirip (citarasakuliner.com.evil.id) ditolak", call("POST", "/api/a
 check("Email yang sudah terdaftar ditolak", call("POST", "/api/auth/register", {**R, "name": "Kembar", "email": "Tari.T@CitarasaKuliner.com"})[0] == 400)
 s, d = call("POST", "/api/auth/register", {**R, "name": "Belum Disetujui", "email": "belum@citarasakuliner.com"})
 check("Email @citarasakuliner.com diterima dan menunggu persetujuan", s == 200 and d.get("pending"), d)
-check("Nama yang belum disetujui tidak muncul di daftar masuk", not any(n["name"] == "Belum Disetujui" for n in call("GET", "/api/auth/names")[1]))
+check("Nama yang belum disetujui tidak muncul di daftar masuk", not any(n["name"] == "Belum Disetujui" for n in call("GET", "/api/auth/names", None, admin)[1]))
 pend_id = [x for x in call("GET", "/api/users", None, admin)[1] if x["name"] == "Belum Disetujui"][0]["id"]
 check("Creative Lead tidak bisa menyetujui pendaftaran", call("PUT", f"/api/users/{pend_id}", {"approved": True}, agoy)[0] == 403)
 check("Creative Lead tidak melihat pendaftaran tertunda", not any(x["name"] == "Belum Disetujui" for x in call("GET", "/api/users", None, agoy)[1]))
@@ -194,7 +196,7 @@ check("Dengan confirm tetap bisa", u.get("status") == "Antre", u)
 print("Akses")
 res = call("GET", f"/api/requests/{rid}", None, lia)
 check("Finance tidak bisa buka brief Operasional", res[0] == 403, res)
-q = call("GET", "/api/queue")[1]
+q = call("GET", "/api/queue", None, admin)[1]
 check("Antrean publik menampilkan ringkasan", any(c["id"] == rid for c in q["cards"]) and "purpose" not in q["cards"][0], q["cards"][:1])
 res = call("PUT", f"/api/requests/{rid}", {"purpose": "ubah"}, tari)
 check("Brief terkunci setelah diterima", res[0] == 400, res)
@@ -374,7 +376,7 @@ call("DELETE", f"/api/changelog/{e['id']}", None, agoy)
 check("Info pembaruan tanpa login ditolak", call("GET", "/api/changelog")[0] == 401)
 
 print("Galeri & dashboard")
-g = call("GET", "/api/gallery")[1]
+g = call("GET", "/api/gallery", None, lia)[1]
 check("Karya tampil di galeri", any(x["id"] == rid for x in g), g)
 s, x = call("POST", f"/api/requests/{rid}/react", {"emoji": "🔥"}, lia)
 check("Reaksi tercatat", s == 200 and lia_id in x["reactions"]["🔥"], x)
@@ -464,10 +466,10 @@ check("Nama yang sudah dipakai ditolak", call("PUT", f"/api/users/{tari_id}", {"
 check("Nama terlalu pendek ditolak", call("PUT", f"/api/users/{tari_id}", {"name": " T "}, admin)[0] == 400)
 s, x = call("PUT", f"/api/users/{tari_id}", {"name": "  Tari   Wulandari "}, admin)
 check("Admin mengubah nama (spasi dirapikan)", s == 200 and x["name"] == "Tari Wulandari", x)
-check("Nama baru muncul di daftar masuk", any(n["name"] == "Tari Wulandari" for n in call("GET", "/api/auth/names")[1]))
-check("Kartu request ikut berganti nama pengaju", any(c["requesterName"] == "Tari Wulandari" for c in call("GET", "/api/queue")[1]["cards"]) and not any(c["requesterName"] == "Tari T" for c in call("GET", "/api/queue")[1]["cards"]))
+check("Nama baru muncul di daftar masuk", any(n["name"] == "Tari Wulandari" for n in call("GET", "/api/auth/names", None, admin)[1]))
+check("Kartu request ikut berganti nama pengaju", any(c["requesterName"] == "Tari Wulandari" for c in call("GET", "/api/queue", None, admin)[1]["cards"]) and not any(c["requesterName"] == "Tari T" for c in call("GET", "/api/queue", None, admin)[1]["cards"]))
 s, x = call("PUT", f"/api/users/{dina_id}", {"name": "Dina Pratiwi"}, admin)
-check("Nama desainer di kartu ikut berganti", any(c.get("designerName") == "Dina Pratiwi" for c in call("GET", "/api/queue")[1]["cards"]))
+check("Nama desainer di kartu ikut berganti", any(c.get("designerName") == "Dina Pratiwi" for c in call("GET", "/api/queue", None, admin)[1]["cards"]))
 check("Pengguna tetap bisa masuk dengan PIN lama", call("POST", "/api/auth/login", {"userId": tari_id, "pin": "111111"})[0] == 200)
 check("Admin bisa mengubah namanya sendiri", call("PUT", f"/api/users/{admin_id}", {"name": "Admin CRK"}, admin)[1]["name"] == "Admin CRK")
 
@@ -492,6 +494,16 @@ else:
     s, e = call("POST", "/api/email/test", {"to": "uji@citarasakuliner.com"}, admin)
     check("Email uji Admin terkirim", s == 200 and e["status"] == "terkirim", e)
 call("PUT", "/api/me/prefs", {"emailNotify": True}, tari)
+
+print("Wajib login")
+for path in ("/api/queue", "/api/gallery", "/api/brand-kit", "/api/auth/names"):
+    check(f"Tanpa login {path} ditolak", call("GET", path)[0] == 401)
+check("Pengaturan dasar tetap terbuka untuk form daftar, tanpa data pengguna", call("GET", "/api/settings")[0] == 200 and "users" not in call("GET", "/api/settings")[1])
+check("Masuk dengan email kantor (huruf besar/kecil bebas)", call("POST", "/api/auth/login", {"login": "RAKA.T@citarasakuliner.com", "pin": "111111"})[0] == 200)
+check("Masuk dengan nama", call("POST", "/api/auth/login", {"login": "  raka   t ", "pin": "111111"})[0] == 200)
+res = call("POST", "/api/auth/login", {"login": "tidak.ada@citarasakuliner.com", "pin": "111111"})
+check("Nama tak dikenal: pesan umum, tanpa membocorkan ada/tidaknya akun", res[0] == 400 and "atau PIN salah" in msg(res), res)
+check("Divisi lain melihat antrean setelah masuk, tetap tanpa isi brief", call("GET", "/api/queue", None, lia)[0] == 200 and "purpose" not in call("GET", "/api/queue", None, lia)[1]["cards"][0])
 
 print("Login")
 for i in range(4):

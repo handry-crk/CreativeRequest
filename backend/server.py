@@ -874,6 +874,9 @@ CHANGELOG_SEED = [
      "items": ["Batas minimal pengajuan sekarang dihitung Senin–Jumat. Sabtu tidak lagi dihitung hari kerja.",
                "Lama pengerjaan di Dashboard dihitung dalam jam kerja.",
                "Pekerjaan yang dikirim di luar jam kerja dicatat sebagai lembur."]},
+    {"id": "2026-12-23-zzwajib-login", "date": "2026-12-23", "title": "Wajib masuk untuk melihat aplikasi",
+     "items": ["Mode \"Lihat saja\" dihapus. Antrean, Galeri, dan Brand Kit hanya untuk pengguna yang sudah masuk.",
+               "Masuk sekarang dengan mengetik email kantor atau nama, lalu PIN. Daftar nama tidak lagi ditampilkan."]},
     {"id": "2026-12-23-zkabar-lengkap", "date": "2026-12-23", "title": "Ganti desainer, kabar pembatalan, dan pengingat deadline",
      "items": ["Creative Lead bisa mengganti desainer pada request yang sedang berjalan.",
                "Pengaju dan desainer dikabari bila request dibatalkan.",
@@ -938,7 +941,7 @@ async def health():
 
 # ---------------------------------------------------------------- auth
 @app.get("/api/auth/names")
-async def names():
+async def names(u: dict = Depends(current_user)):
     out = []
     async for u in db.users.find({"active": True}):
         if u.get("approved") is False:
@@ -983,10 +986,18 @@ async def register(body: Dict[str, Any] = Body(...)):
 
 @app.post("/api/auth/login")
 async def login(request: Request, body: Dict[str, Any] = Body(...)):
-    u = clean(await db.users.find_one({"id": body.get("userId"), "active": True}))
+    u = None
+    who = re.sub(r"\s+", " ", str(body.get("login") or "")).strip().lower()
+    if body.get("userId"):
+        u = clean(await db.users.find_one({"id": body.get("userId"), "active": True}))
+    elif who:  # masuk dengan email kantor atau nama (daftar nama tidak lagi terbuka tanpa login)
+        async for x in db.users.find({"active": True}):
+            if x["name"].lower() == who or (x.get("email") or "").lower() == who:
+                u = clean(x)
+                break
     if not u:
-        await crk.record("gagal masuk", None, request, name=str(body.get("userId") or "")[:60], detail="Nama tidak dikenal")
-        err(400, "Nama tidak ditemukan.")
+        await crk.record("gagal masuk", None, request, name=str(body.get("login") or body.get("userId") or "")[:60], detail="Nama tidak dikenal")
+        err(400, "Email/nama atau PIN salah.")
     if u.get("approved") is False:
         err(403, "Akun menunggu persetujuan Admin.")
     if u.get("lockedUntil", 0) > time.time():
@@ -1663,8 +1674,8 @@ async def react(rid: str, body: Dict[str, Any] = Body(...), u: dict = Depends(cu
 
 # ---------------------------------------------------------------- queue, gallery, dashboard
 @app.get("/api/queue")
-async def queue():
-    """Publik: ringkasan antrean untuk semua divisi dan mode Lihat saja."""
+async def queue(u: dict = Depends(current_user)):
+    """Ringkasan antrean untuk semua pengguna yang sudah masuk."""
     st = await get_settings()
     cards = []
     async for r in db.requests.find({"status": {"$nin": [S_DRAFT, S_CANCELLED, S_REJECTED]}}):
@@ -1690,7 +1701,7 @@ async def queue():
 
 
 @app.get("/api/gallery")
-async def gallery():
+async def gallery(u: dict = Depends(current_user)):
     out = []
     async for r in db.requests.find({"status": S_DONE, "showInGallery": True}):
         out.append({
@@ -2030,7 +2041,7 @@ async def changelog_delete(eid: str, u: dict = Depends(current_user)):
 
 # ---------------------------------------------------------------- brand kit
 @app.get("/api/brand-kit")
-async def brand_kit():
+async def brand_kit(u: dict = Depends(current_user)):
     out = [clean(x) async for x in db.brandkit.find({})]
     return sorted(out, key=lambda x: x.get("order", 0))
 
