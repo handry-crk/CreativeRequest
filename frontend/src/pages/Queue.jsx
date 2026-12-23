@@ -49,8 +49,9 @@ function DraggableCard({ c, canDrag, ...rest }) {
 }
 
 const DONE = 'Selesai'
+const SHORT = ['Disetujui', DONE] // kolom yang diringkas di komputer
 const LIMIT = 5
-// Selesai: terbaru dulu. Status lain tetap urut deadline terdekat dari server.
+// Selesai: terbaru dulu. Status lain (termasuk Disetujui, yang masih menunggu serah terima) urut deadline terdekat.
 const byStatus = (cards, s) => {
   const list = cards.filter((c) => c.status === s)
   return s === DONE ? list.sort((a, b) => (b.finishedAt || '').localeCompare(a.finishedAt || '')) : list
@@ -79,7 +80,7 @@ export default function Queue() {
   const [dragId, setDragId] = useState(null)
   const [shakeId, setShakeId] = useState(null)
   const [moved, setMoved] = useState({})
-  const [allDone, setAllDone] = useState(false)
+  const [expanded, setExpanded] = useState({})
   const [shown, setShown] = useState({}) // HP: jumlah kartu yang tampil per status
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
@@ -176,12 +177,12 @@ export default function Queue() {
               <div className="flex gap-3 overflow-x-auto pb-4 items-start">
                 {statuses.map((s) => {
                   const list = byStatus(cards, s)
-                  const long = s === DONE && list.length > LIMIT
-                  const visible = long && !allDone ? list.slice(0, LIMIT) : list
+                  const long = SHORT.includes(s) && list.length > LIMIT
+                  const visible = long && !expanded[s] ? list.slice(0, LIMIT) : list
                   return (
                     <Column key={s} status={s} cards={list} footer={long && (
-                      <button onClick={() => setAllDone((v) => !v)} aria-expanded={allDone} className="mt-1 shrink-0 w-full min-h-[44px] rounded-xl border-2 border-ink bg-card font-bold text-sm">
-                        {allDone ? 'Tampilkan 5 terbaru' : `Lihat semua (${list.length})`}
+                      <button onClick={() => setExpanded((x) => ({ ...x, [s]: !x[s] }))} aria-expanded={!!expanded[s]} className="mt-1 shrink-0 w-full min-h-[44px] rounded-xl border-2 border-ink bg-card font-bold text-sm">
+                        {expanded[s] ? 'Ringkas lagi' : `Lihat semua (${list.length})`}
                       </button>
                     )}>
                       {visible.map((c) => (
